@@ -6,7 +6,7 @@ resolvers ++= Seq(
 // Should go before Scala.js. An RC because sbt-protoc has no stable sbt 2 build yet.
 addSbtPlugin("com.thesamet" % "sbt-protoc" % "1.1.0-RC2")
 
-libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0-alpha.6"
+libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0-alpha.8"
 
 Seq(
   "com.eed3si9n"       % "sbt-assembly"             % "2.5.0",
