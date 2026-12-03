@@ -8,10 +8,6 @@ allowed-tools: Read, Bash(git status *), Bash(git diff *), Bash(git log *), Bash
 
 1. **Branch in a worktree.** The default branch is `version-1.6.x` and the main checkout stays on it.
 
-   Ensure relative paths are enabled for the repo:
-   ```
-   git config --local worktree.useRelativePaths true
-   ```
    Start every new branch in its own worktree from an up-to-date `version-1.6.x`, never with `git checkout -b` in the main checkout:
 
    ```
