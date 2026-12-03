@@ -347,10 +347,36 @@ trait BaseGlobal {
       publicKey: Array[Byte]
   ): Either[String, Boolean]
 
+  def ed25519Verify(message: Array[Byte], signature: Array[Byte], publicKey: Array[Byte]): Either[String, Boolean]
+
+  def tdxQuoteCollateralKeys(
+      quote: Array[Byte],
+      root: Array[Byte],
+      rootCrl: Array[Byte],
+      timestamp: Long
+  ): Either[String, (Array[Byte], String, Array[Byte])]
+
+  def verifyTdxQuote(
+      quote: Array[Byte],
+      root: Array[Byte],
+      rootCrl: Array[Byte],
+      pckCrl: Array[Byte],
+      tcb: Array[Byte],
+      qe: Array[Byte],
+      timestamp: Long
+  ): Either[String, (Array[Byte], Array[Byte])]
+
+  def parseDcapCollateralMetadata(kind: Long, signedBody: Array[Byte]): Either[String, (Array[Byte], Long, Long, Long)]
+
+  def dcapIssuerRole(certDer: Array[Byte]): Either[String, String]
+
+  def validateX509Crl(crlDer: Array[Byte], issuerCertDer: Array[Byte], timestamp: Long): Either[String, (BigInt, Long, Long)]
+
   def validateTDXCertChain(
       certChain: Seq[Array[Byte]],
       crls: Seq[Array[Byte]],
-      timestamp: Long
+      timestamp: Long,
+      offline: Boolean
   ): Either[String, Array[Byte]]
 
   def median[@specialized T](seq: Array[T])(implicit num: Integral[T]): T = {

@@ -113,15 +113,16 @@ object DomainPresets {
 
   def settingsForRide(version: StdLibVersion): WavesSettings =
     version match {
-      case V1 => RideV3
-      case V2 => RideV3
-      case V3 => RideV3
-      case V4 => RideV4
-      case V5 => RideV5
-      case V6 => RideV6
-      case V7 => BlockRewardDistribution
-      case V8 => TransactionStateSnapshot
-      case V9 => DeterministicFinality
+      case V1  => RideV3
+      case V2  => RideV3
+      case V3  => RideV3
+      case V4  => RideV4
+      case V5  => RideV5
+      case V6  => RideV6
+      case V7  => BlockRewardDistribution
+      case V8  => TransactionStateSnapshot
+      case V9  => DeterministicFinality
+      case V10 => DeterministicFinality.addFeatures(BlockchainFeatures.RideV10)
     }
 
   def mostRecent: WavesSettings = RideV6

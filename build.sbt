@@ -58,6 +58,7 @@ lazy val `lang-jvm` = lang.jvm
       "org.scala-js" %% "scalajs-stubs" % "1.1.0" % Provided,
       Dependencies.logback,
       Dependencies.scalaLogging,
+      Dependencies.jacksonDatabind,
       Dependencies.gProto,
       Dependencies.gProto % "protobuf"
     )

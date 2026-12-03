@@ -5,22 +5,31 @@ import sbt.Keys.{baseDirectory, sourceManaged, target}
 import sbt.{Def, IO, *}
 
 import java.io.File
-import java.nio.file.{Files, Paths}
-import scala.jdk.CollectionConverters.*
 import complete.DefaultParsers.*
 
 object Tasks {
   val mapper = new ObjectMapper() with ClassTagExtensions
   mapper.registerModule(DefaultScalaModule)
 
+  // V10 adds functions to V9 and inherits its variables and types.
+  private def inheritedDocVersion(version: Int): Int = if (version == 10) 9 else version
+
+  private def readFunctionData(baseLangDir: String, version: Int): Seq[(FuncSourceData, String)] = {
+    val versions = Seq(inheritedDocVersion(version), version).distinct
+    for {
+      sourceVersion <- versions
+      path          <- IO.listFiles(new File(s"$baseLangDir/doc/v$sourceVersion/funcs")).toSeq
+      json = JsonValue.readHjson(IO.read(path)).asObject().toString
+      func <- mapper.readValue[Map[String, List[FuncSourceData]]](json).head._2
+    } yield (func, path.getName.split('.').head)
+  }
+
   lazy val listComplexFunctions = Def.inputTask {
     val version = (' ' ~> NatBasic).parsed
     val baseLangDir = baseDirectory.value.getParentFile.getAbsolutePath
 
     val complexFuncs = for {
-      path <- Files.list(Paths.get(s"$baseLangDir/doc/v$version/funcs")).iterator().asScala
-      json = JsonValue.readHjson(Files.newBufferedReader(path)).asObject().toString
-      func <- mapper.readValue[Map[String, List[FuncSourceData]]](json).head._2
+      (func, _) <- readFunctionData(baseLangDir, version)
       if func.complexity > 1
     } yield s"${func.name};${func.complexity};${func.params.mkString(",")}"
 
@@ -130,26 +139,18 @@ object Tasks {
           )
       )
 
-    def readFuncs(version: Int): String = {
-      val funcs = for {
-        path <- Files.list(Paths.get(s"$baseLangDir/doc/v$version/funcs")).iterator.asScala
-        json = JsonValue.readHjson(Files.newBufferedReader(path)).asObject().toString
-        funcs <- mapper.readValue[Map[String, List[FuncSourceData]]](json).head._2
-        category = path.getName(path.getNameCount - 1).toString.split('.').head
-      } yield (funcs, category)
-
-      buildCategorizedFuncsStr(funcs.toSeq, version)
-    }
+    def readFuncs(version: Int): String =
+      buildCategorizedFuncsStr(readFunctionData(baseLangDir, version), version)
 
     def readVars(version: Int): String = {
-      val vars = mapper.readValue[Map[String, List[VarSourceData]]](new File(s"$baseLangDir/doc/v$version/vars.json")).head._2
+      val vars = mapper.readValue[Map[String, List[VarSourceData]]](new File(s"$baseLangDir/doc/v${inheritedDocVersion(version)}/vars.json")).head._2
       buildVarsStr(vars, version)
     }
 
-    def readTypeData(ver: String): String = {
-      val typesJson = JsonValue.readHjson(Files.newBufferedReader(Paths.get(s"$baseLangDir/doc/v$ver/types.hjson"))).asObject().toString
+    def readTypeData(version: Int): String = {
+      val typesJson = JsonValue.readHjson(IO.read(new File(s"$baseLangDir/doc/v${inheritedDocVersion(version)}/types.hjson"))).asObject().toString
       val types     = mapper.readValue[Map[String, List[TypeSourceData]]](typesJson).head._2
-      buildTypesStr(types, ver)
+      buildTypesStr(types, version.toString)
     }
 
     val docFolderR = "^v(\\d+)$".r
@@ -165,7 +166,7 @@ object Tasks {
     val fromV3VarDefs         = (3 to currentRideVersion).map(v => s"lazy val varsV$v = ${readVars(v)}").mkString("\n")
     val fromV3Vars            = (3 to currentRideVersion).map(v => s"varsV$v").mkString(" ++ ")
     val fromV3Funcs           = (3 to currentRideVersion).map(v => s"funcsV$v").mkString(" ++ ")
-    val types                 = (1 to currentRideVersion).map(v => readTypeData(v.toString)).mkString(" ++ ")
+    val types                 = (1 to currentRideVersion).map(readTypeData).mkString(" ++ ")
 
     val sourceStr =
       s"""

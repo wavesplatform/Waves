@@ -194,10 +194,47 @@ object Global extends BaseGlobal {
       publicKey: Array[Byte]
   ): Either[String, Boolean] = P256Curve.verify(message, signature, publicKey)
 
+  override def ed25519Verify(message: Array[Byte], signature: Array[Byte], publicKey: Array[Byte]): Either[String, Boolean] = {
+    import org.bouncycastle.math.ec.rfc8032.Ed25519
+    val key = Ed25519.validatePublicKeyFullExport(publicKey, 0)
+    Right(key != null && Ed25519.verify(signature, 0, key, message, 0, message.length))
+  }
+
+  override def tdxQuoteCollateralKeys(
+      quote: Array[Byte],
+      root: Array[Byte],
+      rootCrl: Array[Byte],
+      timestamp: Long
+  ): Either[String, (Array[Byte], String, Array[Byte])] =
+    com.wavesplatform.crypto.dcap.TdxQuoteVerifier.collateralKeys(quote, root, rootCrl, timestamp)
+
+  override def verifyTdxQuote(
+      quote: Array[Byte],
+      root: Array[Byte],
+      rootCrl: Array[Byte],
+      pckCrl: Array[Byte],
+      tcb: Array[Byte],
+      qe: Array[Byte],
+      timestamp: Long
+  ): Either[String, (Array[Byte], Array[Byte])] =
+    com.wavesplatform.crypto.dcap.TdxQuoteVerifier.verify(quote, root, rootCrl, pckCrl, tcb, qe, timestamp)
+
+  override def parseDcapCollateralMetadata(kind: Long, signedBody: Array[Byte]): Either[String, (Array[Byte], Long, Long, Long)] =
+    com.wavesplatform.crypto.DcapCollateralMetadata.parse(kind, signedBody)
+
+  override def dcapIssuerRole(certDer: Array[Byte]): Either[String, String] =
+    com.wavesplatform.crypto.dcap.DcapIssuer.role(certDer)
+
+  override def validateX509Crl(crlDer: Array[Byte], issuerCertDer: Array[Byte], timestamp: Long): Either[String, (BigInt, Long, Long)] =
+    P256Curve.validateCrl(crlDer, issuerCertDer, timestamp)
+
   override def validateTDXCertChain(
       certChain: Seq[Array[Byte]],
       crls: Seq[Array[Byte]],
-      timestamp: Long
-  ): Either[String, Array[Byte]] = P256Curve.validateCertChain(certChain, crls, timestamp)
+      timestamp: Long,
+      offline: Boolean
+  ): Either[String, Array[Byte]] =
+    if (offline) P256Curve.validateCertChainOffline(certChain, crls, timestamp)
+    else P256Curve.validateCertChain(certChain, crls, timestamp)
 
 }

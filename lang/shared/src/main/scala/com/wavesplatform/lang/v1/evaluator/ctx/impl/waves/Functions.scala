@@ -1032,4 +1032,48 @@ object Functions {
       }
     }
   }
+  private val periodType = TUPLE(List(LONG, LONG))
+
+  val generationPeriodF: NativeFunction[Environment] = {
+    val args       = Seq(("height", LONG))
+    val resultType = UNION(periodType, UNIT)
+    NativeFunction.withEnvironment[Environment]("generationPeriod", 5, GENERATION_PERIOD, resultType, args*) {
+      new ContextfulNativeFunction.Simple[Environment]("generationPeriod", resultType, args) {
+        override def evaluate[F[_]: Monad](env: Environment[F], args: List[EVALUATED]): F[Either[ExecutionError, EVALUATED]] =
+          args match {
+            case CONST_LONG(height) :: Nil =>
+              val period =
+                if (!height.isValidInt) None
+                else env.generationPeriod(height.toInt)
+              val result: EVALUATED = period.fold(unit)(p => CaseObj(runtimeTupleType, Map("_1" -> CONST_LONG(p.start), "_2" -> CONST_LONG(p.end))))
+              result.asRight[ExecutionError].pure[F]
+            case xs =>
+              notImplemented[F, EVALUATED]("generationPeriod(height: Int)", xs)
+          }
+      }
+    }
+  }
+
+  val isCommittedGeneratorF: NativeFunction[Environment] = {
+    val args = Seq(("generator", addressType), ("height", LONG))
+    NativeFunction.withEnvironment[Environment](
+      "isCommittedGenerator",
+      10,
+      IS_COMMITTED_GENERATOR,
+      BOOLEAN,
+      args*
+    ) {
+      new ContextfulNativeFunction.Simple[Environment]("isCommittedGenerator", BOOLEAN, args) {
+        override def evaluate[F[_]: Monad](env: Environment[F], args: List[EVALUATED]): F[Either[ExecutionError, EVALUATED]] =
+          args match {
+            case CaseObj(`addressType`, fields) :: CONST_LONG(height) :: Nil =>
+              val addressBytes = fields("bytes").asInstanceOf[CONST_BYTESTR].bs
+              val committed    = height.isValidInt && env.isCommittedGenerator(addressBytes, height.toInt)
+              (CONST_BOOLEAN(committed): EVALUATED).asRight[ExecutionError].pure[F]
+            case xs =>
+              notImplemented[F, EVALUATED]("isCommittedGenerator(generator: Address, height: Int)", xs)
+          }
+      }
+    }
+  }
 }

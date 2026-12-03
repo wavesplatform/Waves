@@ -1,7 +1,9 @@
 package com.wavesplatform.crypto
 
+import cats.syntax.foldable.*
+import cats.syntax.traverse.*
 import com.typesafe.scalalogging.StrictLogging
-import org.bouncycastle.asn1.{ASN1EncodableVector, ASN1Integer, DERSequence}
+import org.bouncycastle.asn1.{ASN1EncodableVector, ASN1Integer, ASN1OctetString, DERSequence}
 import org.web3j.utils.Numeric.toBytesPadded
 
 import java.io.ByteArrayInputStream
@@ -51,6 +53,90 @@ object P256Curve extends StrictLogging {
     case NonFatal(e) =>
       logger.trace("Error validating certificate chain", e)
       Left(collectMessages("", e))
+  }
+
+  private[crypto] def isP256Key(key: PublicKey): Boolean = key match {
+    case ec: ECPublicKey =>
+      val parameters = ec.getParams
+      parameters != null && parameters.getCurve == ecSpec.getCurve && parameters.getGenerator == ecSpec.getGenerator &&
+      parameters.getOrder == ecSpec.getOrder && parameters.getCofactor == ecSpec.getCofactor
+    case _ => false
+  }
+
+  private[crypto] def derCertificate(bytes: Array[Byte]): Either[String, X509Certificate] = {
+    val input = new ByteArrayInputStream(bytes)
+    val cert  = certificateFactory.generateCertificate(input).asInstanceOf[X509Certificate]
+    Either.cond(input.available() == 0 && java.util.Arrays.equals(cert.getEncoded, bytes), cert, "Expected one DER certificate")
+  }
+
+  def validateCertChainOffline(certificateChain: Seq[Array[Byte]], crls: Seq[Array[Byte]], timestamp: Long): Either[String, Array[Byte]] = try {
+    for {
+      _ <- Either.cond(
+        certificateChain.nonEmpty && certificateChain.size <= 5 && certificateChain.size == crls.size + 1 &&
+          certificateChain.forall(_.length <= 4096) && crls.forall(_.length <= 32768),
+        (),
+        "Invalid certificate chain or CRL input sizes"
+      )
+      certs <- certificateChain.toList.traverse(derCertificate)
+      _     <- Either.cond(certs.forall(cert => isP256Key(cert.getPublicKey)), (), "Expected P-256 certificate keys")
+      _ <- certs.zip(certs.tail).zip(crls).traverse_ { case ((cert, issuer), crlBytes) =>
+        checkedCrl(crlBytes, issuer, timestamp).flatMap { case (crl, _, _, _) =>
+          Either.cond(
+            Option(crl.getRevokedCertificate(cert)).forall(_.getRevocationDate.getTime > timestamp),
+            (),
+            "Certificate is revoked"
+          )
+        }
+      }
+    } yield {
+      val params = new PKIXParameters(Collections.singleton(new TrustAnchor(certs.last, null)))
+      params.setDate(Date.from(Instant.ofEpochMilli(timestamp)))
+      // Consensus uses the supplied CRLs exclusively, independent of host revocation settings.
+      params.setRevocationEnabled(false)
+      params.setSigProvider(Provider.name)
+      certPathValidatorPool.get().validate(certificateFactory.generateCertPath(certs.init.asJava), params)
+      publicKeyToBytes(certs.head.getPublicKey)
+    }
+  } catch {
+    case NonFatal(e) => Left(collectMessages("Offline certificate chain validation failed", e))
+  }
+
+  def validateCrl(crlDer: Array[Byte], issuerCertDer: Array[Byte], timestamp: Long): Either[String, (BigInt, Long, Long)] = try {
+    derCertificate(issuerCertDer)
+      .flatMap(checkedCrl(crlDer, _, timestamp))
+      .map { case (_, number, nextUpdate, issuedAt) => (number, nextUpdate, issuedAt) }
+  } catch {
+    case NonFatal(e) => Left(collectMessages("CRL validation failed", e))
+  }
+
+  private def checkedCrl(crlDer: Array[Byte], issuer: X509Certificate, timestamp: Long): Either[String, (X509CRL, BigInt, Long, Long)] = {
+    val crlInput = new ByteArrayInputStream(crlDer)
+    val crl      = certificateFactory.generateCRL(crlInput).asInstanceOf[X509CRL]
+
+    for {
+      _ <- Either.cond(crlInput.available() == 0 && java.util.Arrays.equals(crl.getEncoded, crlDer), (), "Expected one DER CRL")
+      _ <- Either.cond(crl.getIssuerX500Principal == issuer.getSubjectX500Principal, (), "CRL issuer does not match the certificate")
+      _ <- Either.cond(Option(issuer.getKeyUsage).forall(usage => usage.length > 6 && usage(6)), (), "Certificate does not allow CRL signing")
+      _ <- Either.cond(
+        crl.getExtensionValue("2.5.29.27") == null && crl.getExtensionValue("2.5.29.28") == null && !crl.hasUnsupportedCriticalExtension,
+        (),
+        "Expected a full, unscoped CRL"
+      )
+      _ <- Either.cond(crl.getSigAlgOID == "1.2.840.10045.4.3.2", (), "Expected an ECDSA-SHA256 CRL signature")
+      _ <- Either.cond(
+        isP256Key(issuer.getPublicKey),
+        (),
+        "Expected a P-256 issuer key"
+      )
+      nextUpdate <- Option(crl.getNextUpdate).map(_.getTime).toRight("CRL has no nextUpdate")
+      _          <- Either.cond(crl.getThisUpdate.getTime <= timestamp && timestamp <= nextUpdate, (), "CRL is outside its validity window")
+      number     <- Option(crl.getExtensionValue("2.5.29.20")).toRight("CRL has no CRL Number")
+      value = BigInt(ASN1Integer.getInstance(ASN1OctetString.getInstance(number).getOctets).getValue)
+      _ <- Either.cond(value.signum >= 0 && value.bitLength <= 160, (), "Invalid CRL Number")
+    } yield {
+      crl.verify(issuer.getPublicKey, Provider.name)
+      (crl, value, nextUpdate, crl.getThisUpdate.getTime)
+    }
   }
 
   private def publicKeyFromBytes(bs: Array[Byte]): PublicKey =

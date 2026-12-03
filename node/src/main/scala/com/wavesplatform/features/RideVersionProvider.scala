@@ -10,6 +10,7 @@ object RideVersionProvider {
   /** Ordered from the latest version down. A version may come with several features, any of which activates it. */
   val actualVersionByFeature: Seq[(BlockchainFeature, StdLibVersion)] =
     List(
+      RideV10                 -> V10,
       FinalityImprovements    -> V9,
       DeterministicFinality   -> V9,
       LightNode               -> V8,

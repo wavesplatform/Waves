@@ -603,6 +603,12 @@ object Application extends ScorexLogging {
       override val chainId: Byte = settings.blockchainSettings.addressSchemeCharacter.toByte
     }
 
+    // Consensus reads work from this address, so a typo must stop the node rather than fail every balance read.
+    settings.blockchainSettings.functionalitySettings.hearthRegistryAddressParsed.left.foreach { error =>
+      log.error(error)
+      forceStopApplication(Misconfiguration)
+    }
+
     // IMPORTANT: to make use of default settings for histograms and timers, it's crucial to reconfigure Kamon with
     //            our merged config BEFORE initializing any metrics, including in settings-related companion objects
     Kamon.reconfigure(config)

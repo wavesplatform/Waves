@@ -5,7 +5,7 @@ import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.lang.directives.DirectiveDictionary
-import com.wavesplatform.lang.directives.values.{StdLibVersion, V3, V5, V6}
+import com.wavesplatform.lang.directives.values.{StdLibVersion, V3, V5, V6, V10}
 import com.wavesplatform.lang.script.Script
 import com.wavesplatform.lang.script.v1.ExprScript
 import com.wavesplatform.lang.v1.ContractLimits
@@ -26,7 +26,7 @@ import play.api.libs.json.Json
 import scala.util.Try
 
 class InvokeExpressionTest extends PropSpec with ScalaCheckPropertyChecks with WithDomain with EitherValues with JsonMatchers {
-  import DomainPresets.{ContinuationTransaction, RideV6}
+  import DomainPresets.{ContinuationTransaction, RideV6, WavesSettingsOps}
   import InvokeExpressionTest.*
 
   property("can use max contract complexity") {
@@ -259,6 +259,19 @@ class InvokeExpressionTest extends PropSpec with ScalaCheckPropertyChecks with W
       intercept[Exception](d.appendBlock(invoke)).getMessage should include(
         s"${BlockchainFeatures.ContinuationTransaction.description} feature has not been activated yet"
       )
+    }
+  }
+
+  property("Ride V10 expressions require Ride V10 activation") {
+    val expression = TestCompiler(V10).compileFreeCall("[]")
+    val invoke = TxHelpers.invokeExpression(expression)
+    withDomain(ContinuationTransaction) { d =>
+      d.helpers.creditWavesToDefaultSigner()
+      d.appendAndCatchError(invoke).toString should include("Ride V10 feature has not been activated yet")
+    }
+    withDomain(ContinuationTransaction.addFeatures(BlockchainFeatures.RideV10)) { d =>
+      d.helpers.creditWavesToDefaultSigner()
+      d.appendAndAssertSucceed(invoke)
     }
   }
 

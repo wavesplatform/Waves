@@ -1,0 +1,457 @@
+{-# STDLIB_VERSION 10 #-}
+{-# CONTENT_TYPE DAPP #-}
+{-# SCRIPT_TYPE ACCOUNT #-}
+
+# The trust anchor every DCAP chain ends in: Intel SGX Root CA on a real network, set once by `setup`.
+let root = getBinary(this, "pki:root").valueOrErrorMessage("Registry is not set up")
+
+let crlChunkSize = 4096
+let crlChunkIndexes = [0, 1, 2, 3, 4, 5, 6, 7]
+
+func crlChunksKey(digest: ByteVector) = "crl:chunk:" + toBase16String(digest) + ":"
+
+func readCrlChunks(digest: ByteVector, crlSize: Int) = {
+  let key = crlChunksKey(digest)
+  func appendChunk(body: ByteVector, index: Int) =
+    if (index * crlChunkSize >= crlSize) then body
+    else body + getBinary(this, key + toString(index)).valueOrErrorMessage("CRL chunk is missing")
+  FOLD<8>(crlChunkIndexes, base16'', appendChunk)
+}
+
+func activeCrl(prefix: String, label: String, at: Int) = {
+  let issuedAt = getInteger(this, prefix + "IssuedAt").valueOrErrorMessage(label + " is required")
+  if (at < issuedAt || at > getIntegerValue(this, prefix + "Expiry")) then throw(label + " is outside its validity window")
+  else match getInteger(this, prefix + "ChunkedSize") {
+    case crlSize: Int => readCrlChunks(getBinaryValue(this, prefix + "Hash"), crlSize)
+    case _ => getBinaryValue(this, prefix)
+  }
+}
+
+func issuerKey(cert: ByteVector) = {
+  let at = lastBlock.timestamp
+  validateCertificateChain([cert, root], [activeCrl("rootCrl", "Root CRL", at)], at)
+}
+
+func crlUpdates(prefix: String, source: String, dataKey: String, part: Int, issuer: ByteVector) = {
+  let crl = getBinary(addressFromStringValue(source), dataKey).valueOrErrorMessage("CRL data is required")
+  let crlSize = crl.size()
+  if (part < -1 || part >= crlChunkIndexes.size() || (part >= 0 && (crlSize <= crlChunkSize || part * crlChunkSize >= crlSize)))
+  then throw("Invalid CRL chunk index")
+  else {
+    let (number, expiry, issuedAt) = validateX509Crl(crl, issuer, lastBlock.timestamp)
+    let digest = sha256(crl)
+    let oldNumber = getBinary(this, prefix + "Number").valueOrElse(toBytes(toBigInt(-1))).toBigInt()
+    let oldIssuedAt = getInteger(this, prefix + "IssuedAt").valueOrElse(issuedAt)
+    if (number < oldNumber || issuedAt < oldIssuedAt) then throw("stale CRL")
+    else if (number == oldNumber && issuedAt == oldIssuedAt) then {
+      let oldHash = match getBinary(this, prefix + "Hash") {
+        case hash: ByteVector => hash
+        case _ => sha256(getBinaryValue(this, prefix))
+      }
+      if (oldHash == digest) then [] else throw("conflicting CRL")
+    }
+    else if (part >= 0) then {
+      let chunkKey = crlChunksKey(digest) + toString(part)
+      if (isDefined(getBinary(this, chunkKey))) then []
+      else [BinaryEntry(chunkKey, crl.drop(part * crlChunkSize).take(crlChunkSize))]
+    }
+    else {
+      let metadata = [BinaryEntry(prefix + "Number", toBytes(number)), BinaryEntry(prefix + "Hash", digest),
+        IntegerEntry(prefix + "Expiry", expiry), IntegerEntry(prefix + "IssuedAt", issuedAt)]
+      if (crlSize <= crlChunkSize) then BinaryEntry(prefix, crl) :: DeleteEntry(prefix + "ChunkedSize") :: metadata
+      else if (sha256(readCrlChunks(digest, crlSize)) != digest) then throw("Stored CRL chunks do not match")
+      else IntegerEntry(prefix + "ChunkedSize", crlSize) :: DeleteEntry(prefix) :: metadata
+    }
+  }
+}
+
+func requireNoPayments(payments: List[AttachedPayment]) =
+  if (payments.size() != 0) then throw("This callable does not accept payments") else unit
+
+func requireSetupAuthority(caller: Address) =
+  if (caller != this) then throw("Registry setup requires the dApp account") else unit
+
+# Native generation periods: consensus reads work by the same period starts.
+func periodAt(h: Int) = generationPeriod(h).valueOrErrorMessage("Generation periods are not active")
+
+func currentPeriod() = periodAt(height)._1
+
+func periodAfter(start: Int) = periodAt(periodAt(start)._2 + 1)._1
+
+func nextPeriod() = periodAfter(currentPeriod())
+
+func operatorRegistered(operator: Address, period: Int) =
+  getBoolean(this, "boost:operator:" + toString(period) + ":" + toBase58String(operator.bytes)).valueOrElse(false)
+
+func reservation(client: Address, operator: Address) =
+  "reserve:" + toBase16String(sha256(client.bytes + operator.bytes))
+
+func ledgerAmount(key: String, field: String) = getInteger(this, key + ":" + field).valueOrElse(0)
+
+func unsettledAmount(key: String) = ledgerAmount(key, "reserved") - ledgerAmount(key, "settled") - ledgerAmount(key, "withdrawn")
+
+func maturedWithdrawal(key: String) =
+  match getInteger(this, key + ":withdrawAt") {
+    case dueAt: Int => if (height >= dueAt) then min([getIntegerValue(this, key + ":withdrawAmount"), unsettledAmount(key)]) else 0
+    case _ => 0
+  }
+
+func appendSettlementBytes(message: ByteVector, record: ByteVector) =
+  if (record.size() != 34) then throw("Invalid settlement record size") else message + record
+
+func pcsSignerKey(id: ByteVector) = "issuer:tcbSigning:" + toBase16String(id)
+
+func pckIssuerKey(role: String, id: ByteVector) = "issuer:" + role + ":" + toBase16String(id)
+
+func pcsSignatureKey(prefix: String, digest: ByteVector, signerId: ByteVector) =
+  prefix + ":signature:" + toBase16String(digest) + ":" + toBase16String(signerId)
+
+func registeredPcsBody(prefix: String, signerId: ByteVector, rootCrl: ByteVector, at: Int) = {
+  let tail = getBinary(this, prefix + ":tail").valueOrErrorMessage("Required PCS collateral is missing")
+  let head = getBinary(this, prefix + ":head").valueOrElse(base16'')
+  let body = head + tail
+  let signer = getBinary(this, pcsSignerKey(signerId)).valueOrErrorMessage("TCB signer is required")
+  let signerKey = validateCertificateChain([signer, root], [rootCrl], at)
+  let signature = getBinary(this, pcsSignatureKey(prefix, getBinaryValue(this, prefix + ":hash"), signerId))
+    .valueOrErrorMessage("PCS signature is required for this signer")
+  if (!p256Verify(body, signature, signerKey)) then throw("Stored PCS collateral signature is invalid")
+  else body
+}
+
+func stakeBalances(key: String, period: Int) = {
+  let scheduled = ledgerAmount(key, "next")
+  if (ledgerAmount(key, "period") == period) then (ledgerAmount(key, "active"), scheduled)
+  else (scheduled, scheduled)
+}
+
+func stakeKey(account: Address) = "stake:" + toBase58String(account.bytes)
+
+func stakeCheckpoint(key: String, effective: Int, amount: Int) = {
+  let previous = ledgerAmount(key, "checkpoint")
+  let entry = IntegerEntry(key + ":from:" + toString(effective), amount)
+  if (previous == effective) then [entry]
+  else {
+    let details = [entry, IntegerEntry(key + ":checkpoint", effective)]
+    if (previous == 0) then details
+    else IntegerEntry(key + ":until:" + toString(previous), effective) :: details
+  }
+}
+
+func stakeAt(key: String, period: Int, from: Int) = {
+  let suffix = toString(from)
+  let amount = getInteger(this, key + ":from:" + suffix).valueOrErrorMessage("Stake checkpoint is missing")
+  if (from > period || period >= getInteger(this, key + ":until:" + suffix).valueOrElse(2147483648))
+  then throw("Stake checkpoint does not cover the period")
+  else amount
+}
+
+func stakeUpdate(owner: Address, delta: Int, deposit: Int) = {
+  let period = currentPeriod()
+  let key = stakeKey(owner)
+  let (active, scheduled) = stakeBalances(key, period)
+  let (activeTotal, scheduledTotal) = stakeBalances("stake:total", period)
+  if (scheduled + delta < 0) then throw("Unstake exceeds scheduled stake")
+  else [
+    IntegerEntry(key + ":period", period), IntegerEntry(key + ":active", active),
+    IntegerEntry(key + ":next", scheduled + delta), IntegerEntry(key + ":held", ledgerAmount(key, "held") + deposit),
+    IntegerEntry("stake:total:period", period), IntegerEntry("stake:total:active", activeTotal),
+    IntegerEntry("stake:total:next", scheduledTotal + delta)
+  ] ++ stakeCheckpoint(key, nextPeriod(), scheduled + delta) ++ stakeCheckpoint("stake:total", nextPeriod(), scheduledTotal + delta)
+}
+
+# One-time bootstrap by the dApp account. Collateral registration stays permissionless and needs the root first.
+@Callable(i)
+func setup(rootCert: ByteVector, measurement: ByteVector, initialSupply: Int, recipient: String) = {
+  strict noPayments = requireNoPayments(i.payments)
+  strict authority = requireSetupAuthority(i.caller)
+  if (isDefined(getBinary(this, "pki:root"))) then throw("Registry is already set up")
+  else if (measurement.size() != 32) then throw("Invalid StartBoost measurement")
+  else if (initialSupply <= 0) then throw("Cred initial supply must be positive")
+  else {
+    strict rootKey = validateCertificateChain([rootCert], [], lastBlock.timestamp)
+    let cred = Issue("Hearth Cred", "Hearth compute credits", initialSupply, 8, true)
+    let asset = calculateAssetId(cred)
+    [BinaryEntry("pki:root", rootCert), BinaryEntry("boost:measurement", measurement), cred,
+      BinaryEntry("reserve:asset", asset), ScriptTransfer(addressFromStringValue(recipient), initialSupply, asset)]
+  }
+}
+
+@Callable(i)
+func registerRootCrl(source: String, dataKey: String, part: Int) = {
+  strict noPayments = requireNoPayments(i.payments)
+  crlUpdates("rootCrl", source, dataKey, part, root)
+}
+
+@Callable(i)
+func registerIssuer(role: String, cert: ByteVector) = {
+  strict noPayments = requireNoPayments(i.payments)
+  if (dcapIssuerRole(cert) != role) then throw("DCAP issuer role mismatch")
+  else {
+    strict key = issuerKey(cert)
+    if (key.size() != 64) then throw("Invalid DCAP issuer key")
+    else if (role == "tcbSigning") then [BinaryEntry(pcsSignerKey(sha256(cert)), cert)]
+    else [BinaryEntry(pckIssuerKey(role, sha256(key)), cert)]
+  }
+}
+
+@Callable(i)
+func registerPckCrl(role: String, issuerId: ByteVector, source: String, dataKey: String, part: Int) = {
+  strict noPayments = requireNoPayments(i.payments)
+  if (role != "pckPlatform" && role != "pckProcessor") then throw("Expected a PCK CA role")
+  else if (issuerId.size() != 32) then throw("Invalid PCK issuer ID")
+  else {
+    strict cert = getBinary(this, pckIssuerKey(role, issuerId)).valueOrErrorMessage("PCK issuer is required")
+    if (sha256(issuerKey(cert)) != issuerId) then throw("PCK issuer key mismatch")
+    else crlUpdates("pckCrl:" + role + ":" + toBase16String(issuerId), source, dataKey, part, cert)
+  }
+}
+
+@Callable(i)
+func copyCollateralHead(prefix: String, head: ByteVector) = {
+  strict noPayments = requireNoPayments(i.payments)
+  if (i.caller != this || i.originCaller == this) then throw("Collateral copy is internal")
+  else [BinaryEntry(prefix + ":head", head)]
+}
+
+@Callable(i)
+func registerSignedCollateral(kind: Int, source: String, dataKey: String, signerId: ByteVector, signature: ByteVector) = {
+  strict noPayments = requireNoPayments(i.payments)
+  strict body = getBinary(addressFromStringValue(source), dataKey).valueOrErrorMessage("Collateral data is required")
+  if (body.size() == 0 || body.size() > 8192 || signerId.size() != 32 || signature.size() != 64)
+  then throw("Invalid collateral body, signer ID or signature size")
+  else {
+    strict cert = getBinary(this, pcsSignerKey(signerId)).valueOrErrorMessage("TCB signer is required")
+    strict key = issuerKey(cert)
+    if (!p256Verify(body, signature, key)) then throw("Invalid PCS collateral signature")
+    else {
+      let (fmspc, number, issuedAt, expiry) = parseDcapCollateralMetadata(kind, body)
+      let timestamp = lastBlock.timestamp
+      if (timestamp < issuedAt || timestamp > expiry) then throw("PCS collateral is outside its validity window")
+      else {
+        let prefix = if (kind == 0) then "tcbInfo:" + toBase16String(fmspc) else "qeIdentity"
+        let digest = sha256(body)
+        let bindingKey = pcsSignatureKey(prefix, digest, signerId)
+        let binding = BinaryEntry(bindingKey, signature)
+        let previous = getInteger(this, prefix + ":number")
+        let previousIssue = getInteger(this, prefix + ":issuedAt")
+        if (number < previous.valueOrElse(-1) || issuedAt < previousIssue.valueOrElse(issuedAt)) then throw("Stale PCS collateral")
+        else if (previous == number && previousIssue == issuedAt) then
+          if (getBinaryValue(this, prefix + ":hash") != digest) then throw("Conflicting PCS collateral")
+          else if (isDefined(getBinary(this, bindingKey))) then []
+          else [binding]
+        else {
+          let metadata = [binding, BinaryEntry(prefix + ":hash", digest),
+            IntegerEntry(prefix + ":number", number), IntegerEntry(prefix + ":issuedAt", issuedAt),
+            IntegerEntry(prefix + ":expiry", expiry)]
+          if (body.size() > 4096) then {
+            # Keep each callable write set below 5 KiB. Both writes commit with this invoke.
+            strict copied = reentrantInvoke(this, "copyCollateralHead", [prefix, body.take(4096)], [])
+            BinaryEntry(prefix + ":tail", body.drop(4096)) :: metadata
+          }
+          else BinaryEntry(prefix + ":tail", body) :: DeleteEntry(prefix + ":head") :: metadata
+        }
+      }
+    }
+  }
+}
+
+@Callable(i)
+func startBoost(source: String, dataKey: String, validator: String, periodStart: Int, challengeHeight: Int, tcbSignerId: ByteVector, qeSignerId: ByteVector) = {
+  strict noPayments = requireNoPayments(i.payments)
+  if (tcbSignerId.size() != 32 || qeSignerId.size() != 32) then throw("Invalid PCS signer ID")
+  else if (periodStart != nextPeriod()) then throw("Expected next generation period")
+  else if (challengeHeight < 1 || height - challengeHeight >= 100 || challengeHeight >= height) then throw("Stale StartBoost challenge")
+  else {
+    let beneficiary = addressFromStringValue(validator)
+    let beneficiaryBytes = beneficiary.bytes
+    if (!isCommittedGenerator(beneficiary, periodStart)) then throw("Validator has not committed for the next period")
+    else {
+      let challengeBlock = blockInfoByHeight(challengeHeight).valueOrErrorMessage("StartBoost challenge block is missing")
+      let vrf = challengeBlock.vrf.valueOrErrorMessage("StartBoost challenge block has no VRF")
+      let expectedChallenge = sha256(toBytes("waves-hearth-startboost-v1") + this.bytes + i.caller.bytes +
+        beneficiaryBytes + toBytes(periodStart) + toBytes(challengeHeight) + vrf)
+      strict quote = getBinary(addressFromStringValue(source), dataKey).valueOrErrorMessage("TDX quote data is required")
+      let at = lastBlock.timestamp
+      let rootCrl = activeCrl("rootCrl", "Root CRL", at)
+      let (fmspc, role, issuerPublicKey) = tdxQuoteCollateralKeys(quote, root, rootCrl, at)
+      let pckCrl = activeCrl("pckCrl:" + role + ":" + toBase16String(sha256(issuerPublicKey)), "PCK CRL", at)
+      let tcbBody = registeredPcsBody("tcbInfo:" + toBase16String(fmspc), tcbSignerId, rootCrl, at)
+      let qeBody = registeredPcsBody("qeIdentity", qeSignerId, rootCrl, at)
+      let (reportData, measurement) = verifyTdxQuote(quote, root, rootCrl, pckCrl, tcbBody, qeBody, at)
+      if (measurement != getBinaryValue(this, "boost:measurement")) then throw("TDX measurement is not approved")
+      else if (reportData.take(32) != expectedChallenge) then throw("Invalid StartBoost report challenge")
+      else {
+        let enclaveKey = reportData.drop(32)
+        if (enclaveKey == base16'0000000000000000000000000000000000000000000000000000000000000000')
+        then throw("Invalid enclave key")
+        else {
+          let periodKey = toString(periodStart) + ":"
+          let entry = "boost:enclave:" + periodKey + toBase16String(enclaveKey)
+          if (isDefined(getBinary(this, entry + ":operator"))) then throw("Enclave is already registered")
+          else [BinaryEntry(entry + ":operator", i.caller.bytes), BinaryEntry(entry + ":validator", beneficiaryBytes),
+            BooleanEntry("boost:operator:" + periodKey + toBase58String(i.caller.bytes), true)]
+        }
+      }
+    }
+  }
+}
+
+@Callable(i)
+func reserve(operator: String) = {
+  let miner = addressFromStringValue(operator)
+  if (i.caller == this) then throw("The registry cannot reserve its own funds")
+  else if (!operatorRegistered(miner, currentPeriod()) && !operatorRegistered(miner, nextPeriod()))
+  then throw("Operator has no active enclave registration")
+  else if (i.payments.size() != 1) then throw("Reserve requires one attached payment")
+  else {
+    let payment = i.payments[0]
+    let asset = getBinary(this, "reserve:asset").valueOrErrorMessage("Reserve asset is not configured")
+    if (payment.assetId != asset || payment.amount <= 0) then throw("Invalid reserve payment")
+    else {
+      let key = reservation(i.caller, miner)
+      let updates = [IntegerEntry(key + ":reserved", ledgerAmount(key, "reserved") + payment.amount)]
+      match getInteger(this, key + ":withdrawAt") {
+        case dueAt: Int => if (height >= dueAt) then IntegerEntry(key + ":withdrawAmount", maturedWithdrawal(key)) :: updates else updates
+        case _ => updates
+      }
+    }
+  }
+}
+
+@Callable(i)
+func requestWithdrawal(operator: String, amount: Int) = {
+  strict noPayments = requireNoPayments(i.payments)
+  let key = reservation(i.caller, addressFromStringValue(operator))
+  let dueAt = periodAfter(nextPeriod())
+  if (isDefined(getInteger(this, key + ":withdrawAt"))) then throw("A withdrawal is already pending")
+  else if (amount <= 0 || amount > unsettledAmount(key)) then throw("Invalid withdrawal amount")
+  else [IntegerEntry(key + ":withdrawAt", dueAt), IntegerEntry(key + ":withdrawAmount", amount)]
+}
+
+@Callable(i)
+func claimWithdrawal(client: String, operator: String) = {
+  strict noPayments = requireNoPayments(i.payments)
+  let recipient = addressFromStringValue(client)
+  let key = reservation(recipient, addressFromStringValue(operator))
+  let dueAt = getInteger(this, key + ":withdrawAt").valueOrErrorMessage("No withdrawal is pending")
+  if (height < dueAt) then throw("Withdrawal has not matured")
+  else {
+    let amount = maturedWithdrawal(key)
+    let clear = [DeleteEntry(key + ":withdrawAt"), DeleteEntry(key + ":withdrawAmount")]
+    if (amount == 0) then clear
+    else {
+      let asset = getBinaryValue(this, "reserve:asset")
+      ScriptTransfer(recipient, amount, asset) :: IntegerEntry(key + ":withdrawn", ledgerAmount(key, "withdrawn") + amount) :: clear
+    }
+  }
+}
+
+@Callable(i)
+func settle(enclave: ByteVector, records: List[ByteVector], signature: ByteVector) = {
+  strict noPayments = requireNoPayments(i.payments)
+  let period = currentPeriod()
+  let enclaveHex = toBase16String(enclave)
+  let currentEntry = "boost:enclave:" + toString(period) + ":" + enclaveHex
+  let entry = if (isDefined(getBinary(this, currentEntry + ":operator"))) then currentEntry
+    else "boost:enclave:" + toString(nextPeriod()) + ":" + enclaveHex
+  let operator = getBinary(this, entry + ":operator").valueOrErrorMessage("Enclave is not registered")
+  if (operator != i.caller.bytes) then throw("Caller is not the enclave operator")
+  else if (records.size() == 0 || records.size() > 16) then throw("Expected 1 to 16 settlement records")
+  else {
+    let validator = getBinaryValue(this, entry + ":validator")
+    let validatorId = toBase58String(validator)
+    if (!isCommittedGenerator(Address(validator), height)) then throw("Validator has not committed for the settlement period")
+    else {
+      let asset = getBinaryValue(this, "reserve:asset")
+      let domain = toBytes("waves-hearth-settle-v1") + this.bytes + operator + enclave + asset + toBytes(period) + toBytes(records.size())
+      let message = FOLD<16>(records, domain, appendSettlementBytes)
+      if (!ed25519Verify(message, signature, enclave)) then throw("Invalid enclave settlement signature")
+      else {
+        func applyRecord(acc: (List[String], List[IntegerEntry], Int, Int, Int), record: ByteVector) = {
+          let client = addressFromStringValue(toBase58String(record.take(26)))
+          let key = reservation(client, i.caller)
+          let cumulative = toInt(record, 26)
+          let previous = ledgerAmount(key, "settled")
+          let reserved = ledgerAmount(key, "reserved")
+          let ceiling = reserved - ledgerAmount(key, "withdrawn") - maturedWithdrawal(key)
+          if (isDefined(indexOf(acc._1, key))) then throw("Duplicate settlement client")
+          else if (reserved == 0 || cumulative < previous || cumulative > ceiling) then throw("Invalid cumulative settlement")
+          else {
+            let credit = fraction(cumulative, 3, 10) - fraction(previous, 3, 10)
+            let work = fraction(cumulative, 6, 10) - fraction(previous, 6, 10)
+            let updates = if (cumulative > previous) then IntegerEntry(key + ":settled", cumulative) :: acc._2 else acc._2
+            (key :: acc._1, updates, acc._3 + credit, acc._4 + work, acc._5 + (cumulative - previous - credit))
+          }
+        }
+        let (clients, updates, credit, work, retired) = FOLD<16>(records, ([], [], 0, 0, 0), applyRecord)
+        let workKey = "work:" + toString(period) + ":" + validatorId
+        let totalWork = "work:total:" + toString(period)
+        let workUpdate = if (work > 0) then [IntegerEntry(workKey, getInteger(this, workKey).valueOrElse(0) + work),
+          IntegerEntry(totalWork, getInteger(this, totalWork).valueOrElse(0) + work)] else []
+        let retiredUpdates = if (retired > 0) then [IntegerEntry("reserve:retired", getInteger(this, "reserve:retired").valueOrElse(0) + retired)] else []
+        let transfers = if (credit > 0) then [ScriptTransfer(i.caller, credit, asset)] else []
+        updates ++ workUpdate ++ retiredUpdates ++ transfers
+      }
+    }
+  }
+}
+
+@Callable(i)
+func stake() = {
+  if (i.caller == this) then throw("The registry cannot stake its own funds")
+  else if (i.payments.size() != 1) then throw("Stake requires one attached WAVES payment")
+  else {
+    let payment = i.payments[0]
+    if (isDefined(payment.assetId) || payment.amount <= 0) then throw("Stake requires native WAVES")
+    else stakeUpdate(i.caller, payment.amount, payment.amount)
+  }
+}
+
+@Callable(i)
+func requestUnstake(amount: Int) = {
+  strict noPayments = requireNoPayments(i.payments)
+  if (amount <= 0) then throw("Invalid unstake amount")
+  else stakeUpdate(i.caller, -amount, 0)
+}
+
+@Callable(i)
+func claimUnstaked(owner: String) = {
+  strict noPayments = requireNoPayments(i.payments)
+  let recipient = addressFromStringValue(owner)
+  let key = stakeKey(recipient)
+  let (active, scheduled) = stakeBalances(key, currentPeriod())
+  let held = ledgerAmount(key, "held")
+  let amount = held - max([active, scheduled])
+  if (amount <= 0) then throw("No WAVES stake is available to claim")
+  else [IntegerEntry(key + ":held", held - amount), ScriptTransfer(recipient, amount, unit)]
+}
+
+@Callable(i)
+func claimCred(period: Int, stakeFrom: Int, totalFrom: Int) = {
+  strict noPayments = requireNoPayments(i.payments)
+  let key = stakeKey(i.caller)
+  let claimed = key + ":claimed:" + toString(period)
+  if (period >= currentPeriod() || !isDefined(generationPeriod(period)) || periodAt(period)._1 != period)
+  then throw("Expected a closed generation period")
+  else if (isDefined(getBoolean(this, claimed))) then throw("Cred reward already claimed")
+  else {
+    let stake = stakeAt(key, period, stakeFrom)
+    let total = stakeAt("stake:total", period, totalFrom)
+    let work = getInteger(this, "work:total:" + toString(period)).valueOrElse(0)
+    if (stake <= 0 || total < stake || work <= 0) then throw("No Cred reward")
+    else {
+      let amount = fraction(work, stake, total)
+      let asset = getBinaryValue(this, "reserve:asset")
+      if (amount == 0) then [BooleanEntry(claimed, true)]
+      else [BooleanEntry(claimed, true), Reissue(asset, amount, true), ScriptTransfer(i.caller, amount, asset)]
+    }
+  }
+}
+
+@Verifier(tx)
+func verify() = match tx {
+  case invocation: InvokeScriptTransaction =>
+    invocation.dApp == this && invocation.payments.size() == 0 && sigVerify(tx.bodyBytes, tx.proofs[0], tx.senderPublicKey)
+  case upgrade: SetScriptTransaction => sigVerify(tx.bodyBytes, tx.proofs[0], tx.senderPublicKey)
+  case _ => false
+}

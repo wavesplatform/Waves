@@ -277,6 +277,18 @@ class WavesEnvironment(
     FairPoSCalculator(0, 0).calculateDelay(BigInt(1, hit), baseTarget, balance)
   }
 
+  override def generationPeriod(height: Int): Option[(start: Int, end: Int)] =
+    blockchain.generationPeriodOf(Height(height)).map(p => (start = p.start.toInt, end = p.end.toInt))
+
+  // Only the cached current and next committees, so a script cannot force a committee load per call.
+  override def isCommittedGenerator(generator: ByteStr, height: Int): Boolean =
+    blockchain.currentGenerationPeriod.toSeq
+      .flatMap(current => Seq(current, current.next))
+      .find(p => p.start <= Height(height) && Height(height) <= p.end)
+      .exists { period =>
+        blockchain.committedGenerators(period).exists { case (address, _) => ByteStr(address.bytes) == generator }
+      }
+
   private def getRewards(generator: PublicKey, height: Int): Seq[(Address, Long)] = {
     if (blockchain.isFeatureActivated(BlockchainFeatures.CappedReward)) {
       val rewardShares = BlockRewardCalculator.getSortedBlockRewardShares(height, generator.toAddress, blockchain)
