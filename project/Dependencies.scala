@@ -53,7 +53,8 @@ object Dependencies {
   // 3.5.x reorders Coeval effects and corrupts SerdeV1 CaseObj output (SerdeTest, EvaluatedPBSerializationTest fail)
   def monixModule(module: String): Def.Initialize[ModuleID] = Def.setting("io.monix" %% s"monix-$module" % "3.4.1")
 
-  private def grpcModule(module: String) = "io.grpc" % module % "1.85.1"
+  // Match scalapb-runtime-grpc so the transport and core use the same gRPC API.
+  private def grpcModule(module: String) = "io.grpc" % module % "1.86.0"
 
   val pekkoHttp       = pekkoHttpModule("pekko-http")
   val googleGuava     = "com.google.guava"    % "guava"             % "33.8.0-jre"
