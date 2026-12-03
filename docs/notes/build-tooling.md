@@ -26,7 +26,7 @@ The build runs on sbt 2 (`project/build.properties`), whose meta-build is Scala 
 
 **Lint.** sbt 2 reports 40 sbt-native-packager scope bridges (`Debian`/`Rpm`/`Universal` aliases such as `executableScriptName`, `daemonUser`) as unused; sbt 1's lint never saw them. `excludeLintKeys` lists them once each: sbt matches that set by key label alone (`LintUnused` maps it through `scopedKey.key.label`), so the scope written on an entry is decoration and one entry silences the key everywhere.
 
-**Plugins on pre-releases.** `sbt-protoc` 1.1.0-RC2 is its only sbt 2 build. `sbt-javaagent` moved to `com.github.sbt`.
+**Plugins on pre-releases.** `sbt-protoc` 1.1.0-RC3 supports sbt 2 and uses the same protoc-bridge version as ScalaPB 1.0.0-alpha.8. `sbt-javaagent` moved to `com.github.sbt`.
 
 **Worktrees need sbt-git 3.0.0 or later.** Earlier versions (3.0.0-RC1 included) read the repo through JGit, which fails in a linked git worktree (`.claude/worktrees/*`) with `NoWorkTreeException: Bare Repository has neither a working tree, nor an index`. 3.0.0 reads through the `git` CLI by default; its sbt 2 build is compiled against sbt 2.1, so it needs sbt 2.1 or later.
 
