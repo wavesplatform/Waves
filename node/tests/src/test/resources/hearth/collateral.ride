@@ -2,7 +2,8 @@
 {-# CONTENT_TYPE DAPP #-}
 {-# SCRIPT_TYPE ACCOUNT #-}
 
-let root = base64'MIICjzCCAjSgAwIBAgIUImUM1lqdNInzg7SVUr9QGzknBqwwCgYIKoZIzj0EAwIwaDEaMBgGA1UEAwwRSW50ZWwgU0dYIFJvb3QgQ0ExGjAYBgNVBAoMEUludGVsIENvcnBvcmF0aW9uMRQwEgYDVQQHDAtTYW50YSBDbGFyYTELMAkGA1UECAwCQ0ExCzAJBgNVBAYTAlVTMB4XDTE4MDUyMTEwNDUxMFoXDTQ5MTIzMTIzNTk1OVowaDEaMBgGA1UEAwwRSW50ZWwgU0dYIFJvb3QgQ0ExGjAYBgNVBAoMEUludGVsIENvcnBvcmF0aW9uMRQwEgYDVQQHDAtTYW50YSBDbGFyYTELMAkGA1UECAwCQ0ExCzAJBgNVBAYTAlVTMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEC6nEwMDIYZOj/iPWsCzaEKi71OiOSLRFhWGjbnBVJfVnkY4u3IjkDYYL0MxO4mqsyYjlBalTVYxFP2sJBK5zlKOBuzCBuDAfBgNVHSMEGDAWgBQiZQzWWp00ifODtJVSv1AbOScGrDBSBgNVHR8ESzBJMEegRaBDhkFodHRwczovL2NlcnRpZmljYXRlcy50cnVzdGVkc2VydmljZXMuaW50ZWwuY29tL0ludGVsU0dYUm9vdENBLmRlcjAdBgNVHQ4EFgQUImUM1lqdNInzg7SVUr9QGzknBqwwDgYDVR0PAQH/BAQDAgEGMBIGA1UdEwEB/wQIMAYBAf8CAQEwCgYIKoZIzj0EAwIDSQAwRgIhAOW/5QkR+S9CiSDcNoowLuPRLsWGf/Yi7GSX94BgwTwgAiEA4J0lrHoMs+Xo5o/sX6O9QWxHRAvZUGOdRQ7cvqRXaqI='
+# The trust anchor every DCAP chain ends in: Intel SGX Root CA on a real network, set once by `setup`.
+let root = getBinary(this, "pki:root").valueOrErrorMessage("Registry is not set up")
 
 let crlChunkSize = 4096
 let crlChunkIndexes = [0, 1, 2, 3, 4, 5, 6, 7]
@@ -67,8 +68,8 @@ func crlUpdates(prefix: String, source: String, dataKey: String, part: Int, issu
 func requireNoPayments(payments: List[AttachedPayment]) =
   if (payments.size() != 0) then throw("This callable does not accept payments") else unit
 
-func requireBootstrapAuthority(caller: Address) =
-  if (caller != this) then throw("StartBoost configuration requires the dApp account") else unit
+func requireSetupAuthority(caller: Address) =
+  if (caller != this) then throw("Registry setup requires the dApp account") else unit
 
 # Native generation periods: consensus reads work by the same period starts.
 func periodAt(h: Int) = generationPeriod(h).valueOrErrorMessage("Generation periods are not active")
@@ -158,6 +159,23 @@ func stakeUpdate(owner: Address, delta: Int, deposit: Int) = {
   ] ++ stakeCheckpoint(key, nextPeriod(), scheduled + delta) ++ stakeCheckpoint("stake:total", nextPeriod(), scheduledTotal + delta)
 }
 
+# One-time bootstrap by the dApp account. Collateral registration stays permissionless and needs the root first.
+@Callable(i)
+func setup(rootCert: ByteVector, measurement: ByteVector, initialSupply: Int, recipient: String) = {
+  strict noPayments = requireNoPayments(i.payments)
+  strict authority = requireSetupAuthority(i.caller)
+  if (isDefined(getBinary(this, "pki:root"))) then throw("Registry is already set up")
+  else if (measurement.size() != 32) then throw("Invalid StartBoost measurement")
+  else if (initialSupply <= 0) then throw("Cred initial supply must be positive")
+  else {
+    strict rootKey = validateCertificateChain([rootCert], [], lastBlock.timestamp)
+    let cred = Issue("Hearth Cred", "Hearth compute credits", initialSupply, 8, true)
+    let asset = calculateAssetId(cred)
+    [BinaryEntry("pki:root", rootCert), BinaryEntry("boost:measurement", measurement), cred,
+      BinaryEntry("reserve:asset", asset), ScriptTransfer(addressFromStringValue(recipient), initialSupply, asset)]
+  }
+}
+
 @Callable(i)
 func registerRootCrl(source: String, dataKey: String, part: Int) = {
   strict noPayments = requireNoPayments(i.payments)
@@ -238,15 +256,6 @@ func registerSignedCollateral(kind: Int, source: String, dataKey: String, signer
 }
 
 @Callable(i)
-func configureStartBoost(measurement: ByteVector) = {
-  strict noPayments = requireNoPayments(i.payments)
-  strict authority = requireBootstrapAuthority(i.caller)
-  if (isDefined(getBinary(this, "boost:measurement"))) then throw("StartBoost is already configured")
-  else if (measurement.size() != 32) then throw("Invalid StartBoost configuration")
-  else [BinaryEntry("boost:measurement", measurement)]
-}
-
-@Callable(i)
 func startBoost(source: String, dataKey: String, validator: String, periodStart: Int, challengeHeight: Int, tcbSignerId: ByteVector, qeSignerId: ByteVector) = {
   strict noPayments = requireNoPayments(i.payments)
   if (tcbSignerId.size() != 32 || qeSignerId.size() != 32) then throw("Invalid PCS signer ID")
@@ -284,19 +293,6 @@ func startBoost(source: String, dataKey: String, validator: String, periodStart:
         }
       }
     }
-  }
-}
-
-@Callable(i)
-func initializeCred(initialSupply: Int, recipient: String) = {
-  strict noPayments = requireNoPayments(i.payments)
-  strict authority = requireBootstrapAuthority(i.caller)
-  if (isDefined(getBinary(this, "reserve:asset"))) then throw("Cred is already initialized")
-  else if (initialSupply <= 0) then throw("Cred bootstrap supply must be positive")
-  else {
-    let initial = Issue("Hearth Cred", "Hearth compute credits", initialSupply, 8, true)
-    let asset = calculateAssetId(initial)
-    [initial, BinaryEntry("reserve:asset", asset), ScriptTransfer(addressFromStringValue(recipient), initialSupply, asset)]
   }
 }
 

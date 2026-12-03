@@ -2,10 +2,9 @@ package com.wavesplatform.state.diffs.ci
 
 import com.wavesplatform.account.{Address, KeyPair}
 import com.wavesplatform.common.state.ByteStr
-import com.wavesplatform.common.utils.Base64
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.crypto.{DcapCollateralMetadata, P256Curve, Sha256}
-import com.wavesplatform.crypto.dcap.{DcapQuote, TdxQuoteVerifier}
+import com.wavesplatform.crypto.dcap.{DcapIssuer, DcapQuote, TdxQuoteVerifier}
 import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.history.Domain
@@ -13,6 +12,7 @@ import com.wavesplatform.settings.WavesSettings
 import com.wavesplatform.lang.directives.values.{V9, V10}
 import com.wavesplatform.lang.v1.ContractLimits
 import com.wavesplatform.lang.v1.compiler.Terms.{ARR, CONST_BYTESTR, CONST_LONG, CONST_STRING, EXPR}
+import com.wavesplatform.lang.script.Script
 import com.wavesplatform.lang.v1.compiler.TestCompiler
 import com.wavesplatform.state.{BinaryDataEntry, BooleanDataEntry, DataEntry, EmptyDataEntry}
 import com.wavesplatform.test.*
@@ -83,6 +83,31 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       timestamp = timestamp
     )
 
+  // The copy the private node image ships; the real Intel chains below only validate against the real root.
+  private val intelRoot       = hearthFixture("intel-root.der")
+  private val zeroMeasurement = ByteStr.fill(32)(0)
+
+  private def setup(
+      root: ByteStr,
+      timestamp: Long,
+      measurement: ByteStr = zeroMeasurement,
+      supply: Long = 1000L,
+      recipient: Address = defaultAddress,
+      sender: KeyPair = secondSigner
+  ) =
+    invoke(
+      secondAddress,
+      Some("setup"),
+      Seq(bytes(root), bytes(measurement), CONST_LONG(supply), text(recipient.toString)),
+      invoker = sender,
+      fee = 1.01.waves,
+      timestamp = timestamp
+    )
+
+  // Installs the registry and sets it up with the given trust anchor in one block.
+  private def deploy(d: Domain, timestamp: Long, root: ByteStr = intelRoot, measurement: ByteStr = zeroMeasurement, script: Script = registry): Unit =
+    d.appendAndAssertSucceed(setScript(secondSigner, script, fee = 0.05.waves, timestamp = timestamp), setup(root, timestamp, measurement))
+
   private val periodLength  = 32
   private val boostSettings = DomainPresets.settingsForRide(V10).configure(_.copy(generationPeriodLength = periodLength))
 
@@ -113,17 +138,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
     }
     d.appendAndAssertSucceed(data(secondSigner, registrations, version = 2, timestamp = timestamp))
     d.appendAndAssertSucceed(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = timestamp))
-    d.appendAndAssertSucceed(call("configureStartBoost", Seq(bytes(ByteStr.fill(32)(0))), secondSigner))
-    d.appendAndAssertSucceed(
-      invoke(
-        secondAddress,
-        Some("initializeCred"),
-        Seq(CONST_LONG(supply), text(clients.head.toAddress.toString)),
-        invoker = secondSigner,
-        fee = 1.01.waves,
-        timestamp = on
-      )
-    )
+    d.appendAndAssertSucceed(setup(intelRoot, timestamp, supply = supply, recipient = clients.head.toAddress))
 
     val cred: IssuedAsset = IssuedAsset(d.blockchain.accountData(secondAddress, "reserve:asset").value.value.asInstanceOf[ByteStr])
 
@@ -382,7 +397,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
   }
 
   "Hearth ledger authority, payments and staking" - {
-    "configures StartBoost and Cred once, only from the dApp account" in withDomain(boostSettings, time = TestTime().setTime(on)) { d =>
+    "sets the registry up once, only from the dApp account" in withDomain(boostSettings, time = TestTime().setTime(on)) { d =>
       d.appendBlock(createGenesisWithStateHash(Seq(secondSigner, defaultSigner).map(a => genesis(a.toAddress, timestamp = on)), fillStateHash = true))
       // An operator registered before Cred exists cannot take reserves yet.
       val period = d.nextBlockPeriod.start.toInt
@@ -391,33 +406,26 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       )
       d.appendAndAssertSucceed(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = on))
       def timestamp = d.lastBlock.header.timestamp
-      def configure(measurement: ByteStr, sender: KeyPair = secondSigner) =
-        invoke(secondAddress, Some("configureStartBoost"), Seq(bytes(measurement)), invoker = sender, fee = 0.01.waves, timestamp = timestamp)
-      def initialize(supply: Long, sender: KeyPair = secondSigner) =
-        invoke(
-          secondAddress,
-          Some("initializeCred"),
-          Seq(CONST_LONG(supply), text(defaultAddress.toString)),
-          invoker = sender,
-          fee = 1.01.waves,
-          timestamp = timestamp
-        )
-
-      d.appendBlockE(configure(ByteStr.fill(32)(1), defaultSigner)) should produce("StartBoost configuration requires the dApp account")
-      d.appendBlockE(configure(ByteStr.fill(31)(1))) should produce("Invalid StartBoost configuration")
-      d.appendAndAssertSucceed(configure(ByteStr.fill(32)(1)))
-      d.appendBlockE(configure(ByteStr.fill(32)(2))) should produce("StartBoost is already configured")
-      d.blockchain.accountData(secondAddress, "boost:measurement").value.value shouldBe ByteStr.fill(32)(1)
 
       d.appendBlockE(
         invoke(secondAddress, Some("reserve"), Seq(text(defaultAddress.toString)), payments = Seq(Payment(1L, Waves)), timestamp = timestamp)
       ) should produce(
         "Reserve asset is not configured"
       )
-      d.appendBlockE(initialize(1000L, defaultSigner)) should produce("StartBoost configuration requires the dApp account")
-      d.appendBlockE(initialize(0L)) should produce("Cred bootstrap supply must be positive")
-      d.appendAndAssertSucceed(initialize(1000L))
-      d.appendBlockE(initialize(1000L)) should produce("Cred is already initialized")
+      d.appendBlockE(rootUpdate(crl, timestamp)*) should produce("Registry is not set up")
+
+      d.appendBlockE(setup(intelRoot, timestamp, sender = defaultSigner)) should produce("Registry setup requires the dApp account")
+      d.appendBlockE(setup(intelRoot, timestamp, measurement = ByteStr.fill(31)(1))) should produce("Invalid StartBoost measurement")
+      d.appendBlockE(setup(intelRoot, timestamp, supply = 0L)) should produce("Cred initial supply must be positive")
+      d.appendBlockE(setup(crl, timestamp)) should produce("Offline certificate chain validation failed")
+      d.appendAndAssertSucceed(setup(intelRoot, timestamp, measurement = ByteStr.fill(32)(1)))
+      d.appendBlockE(setup(intelRoot, timestamp)) should produce("Registry is already set up")
+
+      def stored(key: String) = d.blockchain.accountData(secondAddress, key).value.value
+      stored("pki:root") shouldBe intelRoot
+      stored("boost:measurement") shouldBe ByteStr.fill(32)(1)
+      d.blockchain.balance(defaultAddress, IssuedAsset(stored("reserve:asset").asInstanceOf[ByteStr])) shouldBe 1000L
+      d.appendAndAssertSucceed(rootUpdate(crl, timestamp)*)
     }
 
     "rejects payments a callable does not take and the registry's own reserves and stakes" in withLedger() { (d, ledger) =>
@@ -554,13 +562,12 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       val factory    = CertificateFactory.getInstance("X.509")
       val issuer     = factory.generateCertificate(new ByteArrayInputStream(root.arr))
       factory.generateCRL(new ByteArrayInputStream(unnumbered.arr)).asInstanceOf[X509CRL].verify(issuer.getPublicKey)
-      val testRegistry = TestCompiler(V10).compileContract(registrySource.replace(Base64.encode(fixture("root-cert.bin")), Base64.encode(root.arr)))
 
       withDomain(DomainPresets.settingsForRide(V10), time = TestTime().setTime(at)) { d =>
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at, root)
         d.appendBlockE(rootUpdate(unnumbered, d.lastBlock.header.timestamp)*) should produce("CRL has no CRL Number")
         d.blockchain.accountData(secondAddress, "rootCrlNumber") shouldBe None
       }
@@ -580,7 +587,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = on), genesis(defaultAddress, timestamp = on)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = on))
+        deploy(d, on)
 
         def register(bytes: ByteStr) = rootUpdate(bytes, d.lastBlock.header.timestamp)
 
@@ -614,7 +621,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = on), genesis(defaultAddress, timestamp = on)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = on))
+        deploy(d, on)
         val issuer                 = ByteStr(fixture("platform-cert.bin"))
         def register(role: String) = issuerUpdate(role, issuer, d.lastBlock.header.timestamp)
 
@@ -634,7 +641,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = on), genesis(defaultAddress, timestamp = on)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = on))
+        deploy(d, on)
         val issuer                                 = ByteStr(fixture("platform-cert.bin"))
         val pckCrl                                 = ByteStr(fixture("pckcrl"))
         val id                                     = pckIssuerId(issuer, ByteStr(fixture("root-cert.bin")), crl, on)
@@ -655,16 +662,6 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
 
         def timestamp = d.lastBlock.header.timestamp
         val period    = d.nextBlockPeriod.next.start.toInt.toLong
-        d.appendAndAssertSucceed(
-          invoke(
-            secondAddress,
-            Some("configureStartBoost"),
-            Seq(bytes(ByteStr.fill(32)(0))),
-            invoker = secondSigner,
-            fee = 0.01.waves,
-            timestamp = timestamp
-          )
-        )
         d.commitForNextPeriod(defaultSigner)
         val quote = hearthFixture("startboost/hearth-testnet.quote")
         d.appendAndAssertSucceed(data(defaultSigner, Seq(BinaryDataEntry("quote", quote)), fee = 0.01.waves, version = 2, timestamp = timestamp))
@@ -695,7 +692,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at)
         d.appendAndAssertSucceed(rootUpdate(hearthFixture("root_crl.der"), d.lastBlock.header.timestamp)*)
         val issuer = hearthFixture("signing.der")
         d.appendAndAssertSucceed(issuerUpdate("tcbSigning", issuer, d.lastBlock.header.timestamp))
@@ -709,7 +706,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at)
         val older                    = hearthFixture("root_crl.der")
         def register(bytes: ByteStr) = rootUpdate(bytes, d.lastBlock.header.timestamp)
 
@@ -725,14 +722,11 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       val initial = hearthFixture("crl-renewal/initial.der")
       val renewed = hearthFixture("crl-renewal/renewed.der")
       val root    = hearthFixture("crl-renewal/root.der")
-      val testRegistry = TestCompiler(V10).compileContract(
-        registrySource.replace(Base64.encode(fixture("root-cert.bin")), Base64.encode(root.arr))
-      )
       withDomain(DomainPresets.settingsForRide(V10), time = TestTime().setTime(at)) { d =>
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at, root)
         def timestamp           = d.lastBlock.header.timestamp
         def register(part: Int) = crlInvoke("registerRootCrl", Seq.empty, part, timestamp)
 
@@ -750,13 +744,12 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
     }
 
     "stores a maximum-size CRL and signed PCS body within the invoke write limits" in {
-      val at           = Instant.parse("2026-11-25T00:00:00Z").toEpochMilli
-      val root         = hearthFixture("max-collateral/root.der")
-      val signer       = hearthFixture("max-collateral/signer.der")
-      val maxCrl       = hearthFixture("max-collateral/root-crl.der")
-      val body         = hearthFixture("max-collateral/tcb.body.json")
-      val signature    = hearthFixture("max-collateral/tcb.sig")
-      val testRegistry = TestCompiler(V10).compileContract(registrySource.replace(Base64.encode(fixture("root-cert.bin")), Base64.encode(root.arr)))
+      val at        = Instant.parse("2026-11-25T00:00:00Z").toEpochMilli
+      val root      = hearthFixture("max-collateral/root.der")
+      val signer    = hearthFixture("max-collateral/signer.der")
+      val maxCrl    = hearthFixture("max-collateral/root-crl.der")
+      val body      = hearthFixture("max-collateral/tcb.body.json")
+      val signature = hearthFixture("max-collateral/tcb.sig")
       maxCrl.size shouldBe 32767
       body.size shouldBe 8192
 
@@ -764,7 +757,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendAndAssertSucceed(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at, root)
         def timestamp                             = d.lastBlock.header.timestamp
         def writeSize(entries: Seq[DataEntry[?]]) = DataTxValidator.invokeWriteSetSize(d.blockchain, entries)
         d.appendAndAssertSucceed(crlUpload(maxCrl, timestamp))
@@ -801,9 +794,8 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
     }
 
     "keeps an unchanged PCS body usable after its original signing certificate is revoked" in {
-      val at     = Instant.parse("2026-11-24T00:00:00Z").toEpochMilli
-      val root   = hearthFixture("crl-renewal/root.der")
-      val source = registrySource.replace(Base64.encode(fixture("root-cert.bin")), Base64.encode(root.arr))
+      val at   = Instant.parse("2026-11-24T00:00:00Z").toEpochMilli
+      val root = hearthFixture("crl-renewal/root.der")
       val probe = """
                     |@Callable(i)
                     |func checkTcb(signerId: ByteVector, expected: ByteVector) = {
@@ -812,7 +804,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
                     |  if (sha256(body) != expected) then throw("Unexpected TCB Info body") else []
                     |}
                     |""".stripMargin
-      val testRegistry = TestCompiler(V10).compileContract(source.replace("@Verifier(tx)", probe + "@Verifier(tx)"))
+      val testRegistry = TestCompiler(V10).compileContract(registrySource.replace("@Verifier(tx)", probe + "@Verifier(tx)"))
       val body         = hearthFixture("pcs-test-tcb-info.body.json")
       val digest       = ByteStr(Sha256.hash(body.arr))
       val first        = hearthFixture("crl-renewal/signer1.der")
@@ -821,7 +813,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at, root, script = testRegistry)
         def timestamp            = d.lastBlock.header.timestamp
         def checkId(id: ByteStr) = invoke(secondAddress, Some("checkTcb"), Seq(bytes(id), bytes(digest)), timestamp = timestamp)
         def check(cert: ByteStr) = checkId(signerId(cert))
@@ -848,15 +840,13 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       // The pcs-replay certificates start on 2026-11-27, inside every CRL and TCB Info window but the expired one.
       val at                   = Instant.parse("2026-11-28T00:00:00Z").toEpochMilli
       def replay(name: String) = hearthFixture(s"pcs-replay/$name")
-      val testRegistry =
-        TestCompiler(V10).compileContract(registrySource.replace(Base64.encode(fixture("root-cert.bin")), Base64.encode(replay("root.der").arr)))
-      val signer  = replay("signer.der")
-      val rootCrl = replay("root-crl.der")
+      val signer               = replay("signer.der")
+      val rootCrl              = replay("root-crl.der")
       withDomain(DomainPresets.settingsForRide(V10), time = TestTime().setTime(at)) { d =>
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at, replay("root.der"))
         def timestamp = d.lastBlock.header.timestamp
         def register(name: String) = Seq(
           data(defaultSigner, Seq(BinaryDataEntry("tcb", replay(s"$name.body.json"))), fee = 0.01.waves, version = 2, timestamp = timestamp),
@@ -890,10 +880,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       val at      = Instant.parse("2026-11-24T00:00:00Z").toEpochMilli
       val root    = hearthFixture("crl-renewal/root.der")
       val initial = hearthFixture("crl-renewal/initial.der")
-      val testRegistry = TestCompiler(V10).compileContract(
-        registrySource.replace(Base64.encode(fixture("root-cert.bin")), Base64.encode(root.arr))
-      )
-      val role = "pckPlatform"
+      val role    = "pckPlatform"
       val issuers = (1 to 2).map { n =>
         val cert = hearthFixture(s"crl-renewal/pck$n.der")
         (cert, pckIssuerId(cert, root, initial, at), hearthFixture(s"crl-renewal/pck$n-crl.der"))
@@ -902,7 +889,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at, root)
         def timestamp = d.lastBlock.header.timestamp
         d.appendAndAssertSucceed(rootUpdate(initial, timestamp)*)
         for ((cert, _, _) <- issuers) d.appendAndAssertSucceed(issuerUpdate(role, cert, timestamp))
@@ -914,16 +901,13 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
     }
 
     "rejects an issuer revoked by a newer root CRL" in {
-      val at           = Instant.parse("2026-11-24T00:00:00Z").toEpochMilli
-      val testRoot     = hearthFixture("test-root.der")
-      val intelRoot    = fixture("root-cert.bin")
-      val testSource   = registrySource.replace(Base64.encode(intelRoot), Base64.encode(testRoot.arr))
-      val testRegistry = TestCompiler(V10).compileContract(testSource)
+      val at       = Instant.parse("2026-11-24T00:00:00Z").toEpochMilli
+      val testRoot = hearthFixture("test-root.der")
       withDomain(DomainPresets.settingsForRide(V10), time = TestTime().setTime(at)) { d =>
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at, testRoot)
         val issuer     = hearthFixture("test-pck-ca.der")
         def register() = issuerUpdate("pckPlatform", issuer, d.lastBlock.header.timestamp)
 
@@ -945,7 +929,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at)
         d.appendAndAssertSucceed(rootUpdate(hearthFixture("root_crl.der"), d.lastBlock.header.timestamp)*)
         val cert = hearthFixture("signing.der")
         d.appendAndAssertSucceed(issuerUpdate("tcbSigning", cert, d.lastBlock.header.timestamp))
@@ -972,11 +956,8 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
     }
 
     "copies long TCB Info in one invoke and keeps it after the source entry is deleted" in {
-      val at       = Instant.parse("2026-11-24T00:00:00Z").toEpochMilli
-      val testRoot = hearthFixture("pcs-test-root.der")
-      val testRegistry = TestCompiler(V10).compileContract(
-        registrySource.replace(Base64.encode(fixture("root-cert.bin")), Base64.encode(testRoot.arr))
-      )
+      val at        = Instant.parse("2026-11-24T00:00:00Z").toEpochMilli
+      val testRoot  = hearthFixture("pcs-test-root.der")
       val body      = hearthFixture("pcs-test-tcb-info.body.json")
       val signature = hearthFixture("pcs-test-tcb-info.sig")
       val head      = body.take(4096)
@@ -985,7 +966,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendBlock(
           createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = at), genesis(defaultAddress, timestamp = at)), fillStateHash = true)
         )
-        d.appendBlock(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
+        deploy(d, at, testRoot)
         d.appendAndAssertSucceed(rootUpdate(hearthFixture("pcs-test-root-crl.der"), d.lastBlock.header.timestamp)*)
         val cert = hearthFixture("pcs-test-signer.der")
         d.appendAndAssertSucceed(issuerUpdate("tcbSigning", cert, d.lastBlock.header.timestamp))
@@ -1062,16 +1043,34 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       verify(16385) should produce("Invalid TDX quote size")
     }
 
+    "keeps the private node's devnet kit verifiable from 2026-12-01 to 2036-11-30" in {
+      def kit(name: String)                             = hearthFixture(s"devnet/$name").arr
+      val Seq(root, rootCrl, pckIssuer, pckCrl, signer) = Seq("root.der", "root-crl.der", "pck-issuer.der", "pck-crl.der", "tcb-signer.der").map(kit)
+      DcapIssuer.role(pckIssuer) shouldBe Right("pckPlatform")
+      DcapIssuer.role(signer) shouldBe Right("tcbSigning")
+      for (at <- Seq("2026-12-01T00:00:00Z", "2036-11-30T00:00:00Z").map(Instant.parse(_).toEpochMilli)) {
+        P256Curve.validateCertChainOffline(Seq(pckIssuer, root), Seq(rootCrl), at) shouldBe Symbol("right")
+        P256Curve.validateCrl(pckCrl, pckIssuer, at) shouldBe Symbol("right")
+        val signerKey = P256Curve.validateCertChainOffline(Seq(signer, root), Seq(rootCrl), at).explicitGet()
+        for ((kind, name) <- Seq(0L -> "tcb", 1L -> "qe")) {
+          val body = kit(s"$name.json")
+          P256Curve.verify(body, kit(s"$name.sig"), signerKey) shouldBe Right(true)
+          val (_, _, issuedAt, expiry) = DcapCollateralMetadata.parse(kind, body).explicitGet()
+          at should (be >= issuedAt and be <= expiry)
+        }
+        val (_, measurement) = TdxQuoteVerifier.verify(kit("quote.bin"), root, rootCrl, pckCrl, kit("tcb.json"), kit("qe.json"), at).explicitGet()
+        hex(ByteStr(measurement)) shouldBe new String(kit("measurement.hex"), UTF_8).trim
+      }
+    }
+
     "runs StartBoost, reserve, settlement, withdrawal, and WAVES staking with Cred rewards" in {
       val otherStaker            = signer(2)
       def artifact(name: String) = hearthFixture(s"startboost/$name")
       val at                     = Instant.parse("2026-11-24T00:00:00Z").toEpochMilli
       val testRoot               = artifact("root.der")
-      val testRegistry =
-        TestCompiler(V10).compileContract(registrySource.replace(Base64.encode(fixture("root-cert.bin")), Base64.encode(testRoot.arr)))
-      val rootCrl = artifact("root-crl.der")
-      val pckCrl  = artifact("pck-crl.der")
-      val quote   = artifact("synthetic.quote").arr.clone()
+      val rootCrl                = artifact("root-crl.der")
+      val pckCrl                 = artifact("pck-crl.der")
+      val quote                  = artifact("synthetic.quote").arr.clone()
       val (_, measurement) =
         TdxQuoteVerifier.verify(quote, testRoot.arr, rootCrl.arr, pckCrl.arr, artifact("tcb.json").arr, artifact("qe.json").arr, at).explicitGet()
       val invalidSignatureQuote = quote.clone()
@@ -1098,17 +1097,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
             fillStateHash = true
           )
         )
-        d.appendBlock(setScript(secondSigner, testRegistry, fee = 0.05.waves, timestamp = at))
-        d.appendAndAssertSucceed(
-          invoke(
-            secondAddress,
-            Some("configureStartBoost"),
-            Seq(bytes(ByteStr(measurement))),
-            invoker = secondSigner,
-            fee = 0.01.waves,
-            timestamp = d.lastBlock.header.timestamp
-          )
-        )
+        deploy(d, at, testRoot, ByteStr(measurement))
         d.appendAndAssertSucceed(rootUpdate(rootCrl, d.lastBlock.header.timestamp)*)
         val pckIssuer = artifact("issuer.der")
         val pckId     = pckIssuerId(pckIssuer, testRoot, rootCrl, at)
@@ -1188,16 +1177,6 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         )
         d.appendAndAssertFailed(boost(period, challengeHeight), "Enclave is already registered")
 
-        d.appendAndAssertSucceed(
-          invoke(
-            secondAddress,
-            Some("initializeCred"),
-            Seq(CONST_LONG(1000L), text(defaultAddress.toString)),
-            invoker = secondSigner,
-            fee = 1.01.waves,
-            timestamp = d.lastBlock.header.timestamp
-          )
-        )
         val credit = IssuedAsset(d.blockchain.accountData(secondAddress, "reserve:asset").value.value.asInstanceOf[ByteStr])
         d.appendAndAssertSucceed(
           invoke(
