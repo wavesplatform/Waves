@@ -35,6 +35,8 @@ case class ErrorMessageEnvironment[F[_]](message: String) extends Environment[F]
   override def addressFromPublicKey(publicKey: ByteStr): Either[String, Address]                     = unavailable
   override def accountScript(addressOrAlias: Recipient): F[Option[Script]]                           = unavailable
   override def calculateDelay(generator: ByteStr, balance: Long): Long                               = unavailable
+  override def generationPeriod(height: Int): Option[(start: Int, end: Int)]                         = unavailable
+  override def isCommittedGenerator(generator: ByteStr, height: Int): Boolean                        = unavailable
   override def callScript(
       dApp: Address,
       func: String,

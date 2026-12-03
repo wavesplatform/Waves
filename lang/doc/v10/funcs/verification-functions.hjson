@@ -1,0 +1,54 @@
+{
+  funcs: [
+    {
+      name: "ed25519Verify"
+      params: [ "ByteVector", "ByteVector", "ByteVector" ]
+      doc: "Verifies an Ed25519 signature using a raw public key. Messages may contain up to 8192 bytes."
+      paramsDoc: [ "The message.", "The 64-byte signature.", "The 32-byte public key." ]
+      complexity: 500
+    }
+    {
+      name: "tdxQuoteCollateralKeys"
+      params: [ "ByteVector", "ByteVector", "ByteVector", "Int" ]
+      doc: "Authenticates the TDX quote issuer against the supplied root and returns the FMSPC, PCK CA role, and issuer public key."
+      paramsDoc: [ "The TDX quote.", "The trusted DER root certificate.", "The DER root CRL.", "The validation time in milliseconds since the Unix epoch." ]
+      complexity: 1000
+    }
+    {
+      name: "verifyTdxQuote"
+      params: [ "ByteVector", "ByteVector", "ByteVector", "ByteVector", "ByteVector", "ByteVector", "Int" ]
+      doc: "Verifies a TDX quote with the supplied trust material and collateral and returns the report data and measurement digest."
+      paramsDoc: [
+        "The TDX quote."
+        "The trusted DER root certificate."
+        "The DER root CRL."
+        "The DER PCK CRL."
+        "The authenticated TCB Info JSON body."
+        "The authenticated QE Identity JSON body."
+        "The validation time in milliseconds since the Unix epoch."
+      ]
+      complexity: 3000
+    }
+    {
+      name: "parseDcapCollateralMetadata"
+      params: [ "Int", "ByteVector" ]
+      doc: "Parses PCS collateral metadata and returns the FMSPC (empty for QE Identity), evaluation data number, issue time, and expiry."
+      paramsDoc: [ "The collateral kind (0 for TDX TCB Info, 1 for TD QE Identity).", "The JSON body covered by the PCS signature." ]
+      complexity: 500
+    }
+    {
+      name: "dcapIssuerRole"
+      params: [ "ByteVector" ]
+      doc: "Classifies a DCAP issuer certificate as pckPlatform, pckProcessor, or tcbSigning. Authenticate the certificate separately."
+      paramsDoc: [ "The DER issuer certificate." ]
+      complexity: 100
+    }
+    {
+      name: "validateX509Crl"
+      params: [ "ByteVector", "ByteVector", "Int" ]
+      doc: "Validates a full, unscoped P-256 X.509 CRL and returns its CRL number, nextUpdate, and thisUpdate. Times are in milliseconds since the Unix epoch."
+      paramsDoc: [ "The DER CRL.", "The DER issuer certificate.", "The validation time in milliseconds since the Unix epoch." ]
+      complexity: 500
+    }
+  ]
+}

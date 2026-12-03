@@ -432,29 +432,31 @@ class ExpressionCompilerV1Test extends PropSpec {
   }
 
   property("Field feeAssetId is unavailable for MassTransferTransaction") {
-    def expr(v: StdLibVersion) = {
-      val script =
-        s"""
-           | {-# STDLIB_VERSION ${v.id}    #-}
-           | {-# CONTENT_TYPE   EXPRESSION #-}
-           |
-           | match tx {
-           |   case m: MassTransferTransaction => m.feeAssetId == unit
-           |   case _                          => throw()
-           | }
-        """.stripMargin
-      Parser.parseExpr(script).get.value
-    }
+    val fieldAccess = "m.feeAssetId"
+    def script(v: StdLibVersion) =
+      s"""
+         | {-# STDLIB_VERSION ${v.id}    #-}
+         | {-# CONTENT_TYPE   EXPRESSION #-}
+         |
+         | match tx {
+         |   case m: MassTransferTransaction => $fieldAccess == unit
+         |   case _                          => throw()
+         | }
+      """.stripMargin
 
     DirectiveDictionary[StdLibVersion].all
       .foreach { version =>
-        val result = ExpressionCompiler(getTestContext(version).compilerContext, version, expr(version))
+        val source = script(version)
+        val result = ExpressionCompiler(getTestContext(version).compilerContext, version, Parser.parseExpr(source).get.value)
         if (version < V5)
           result shouldBe Symbol("right")
-        else
+        else {
+          val start = source.indexOf(fieldAccess)
+          val end   = start + fieldAccess.length
           result should produce(
-            "Compilation failed: [Undefined field `feeAssetId` of variable of type `MassTransferTransaction` in 116-128]"
+            s"Compilation failed: [Undefined field `feeAssetId` of variable of type `MassTransferTransaction` in $start-$end]"
           )
+        }
       }
   }
 

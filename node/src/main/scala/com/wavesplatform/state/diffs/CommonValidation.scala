@@ -164,10 +164,10 @@ object CommonValidation {
           .toMap
 
       def scriptVersionActivation(sc: Script): Either[ActivationError, T] = sc.stdLibVersion match {
-        case V1 | V2 | V3 if sc.containsArray => barrierByVersion(V4)
-        case V1 | V2 if sc.containsBlockV2()  => barrierByVersion(V3)
-        case V1 | V2                          => Right(tx)
-        case V3 | V4 | V5 | V6 | V7 | V8 | V9 => barrierByVersion(sc.stdLibVersion)
+        case V1 | V2 | V3 if sc.containsArray       => barrierByVersion(V4)
+        case V1 | V2 if sc.containsBlockV2()        => barrierByVersion(V3)
+        case V1 | V2                                => Right(tx)
+        case V3 | V4 | V5 | V6 | V7 | V8 | V9 | V10 => barrierByVersion(sc.stdLibVersion)
       }
 
       def oldScriptVersionDeactivation(sc: Script): Either[ActivationError, Unit] = sc.stdLibVersion match {
@@ -261,7 +261,10 @@ object CommonValidation {
 
       case _: UpdateAssetInfoTransaction => activationBarrier(BlockchainFeatures.BlockV5)
       case iet: InvokeExpressionTransaction =>
-        if (iet.version == 1) activationBarrier(BlockchainFeatures.ContinuationTransaction)
+        if (iet.version == 1)
+          activationBarrier(BlockchainFeatures.ContinuationTransaction).flatMap { _ =>
+            if (iet.expression.stdLibVersion >= V10) scriptActivation(iet.expression) else Right(tx)
+          }
         else Left(TxValidationError.ActivationError(s"Transaction version ${iet.version} has not been activated yet"))
 
       case _: CommitToGenerationTransaction => activationBarrier(BlockchainFeatures.DeterministicFinality)

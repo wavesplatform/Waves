@@ -33,6 +33,13 @@ class TrackedDAppEnvironment(underlying: DAppEnvironment, tracker: DAppEnvironme
   override def calculateDelay(generator: ByteStr, balance: Long): Long =
     underlying.calculateDelay(generator, balance)
 
+  // Derived from settings and feature activation, which ride-runner does not track per script
+  override def generationPeriod(height: Int): Option[(start: Int, end: Int)] = underlying.generationPeriod(height)
+
+  // ride-runner does not track generator commitments, so the underlying blockchain reports none
+  override def isCommittedGenerator(generator: ByteStr, height: Int): Boolean =
+    underlying.isCommittedGenerator(generator, height)
+
   // Functions those need Blockchain
   override def height: Id[Long] = {
     tracker.height()

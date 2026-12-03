@@ -312,6 +312,26 @@ case class Domain(
     lastBlock
   }
 
+  /** Generation period of the next block, the one a transaction appended now is validated in. */
+  def nextBlockPeriod: GenerationPeriod = blockchain.generationPeriodOf(Height(blockchain.height + 1)).get
+
+  /** Commits each generator for the period after the next block's, skipping those already committed. */
+  def commitForNextPeriod(generators: KeyPair*): Unit = {
+    val period  = nextBlockPeriod.next
+    val pending = generators.filterNot(g => blockchain.committedGenerators(period).exists(_._1 == g.toAddress))
+    if (pending.nonEmpty)
+      appendAndAssertSucceed(pending.map(g => TxHelpers.commitToGeneration(period.start, g, timestamp = lastBlock.header.timestamp))*)
+  }
+
+  /** Appends blocks up to `height`, committing the miner and `generators` for each period the chain enters: once anyone
+    * commits, only committed generators may mine.
+    */
+  def advanceCommitted(height: Int, generators: KeyPair*): Unit =
+    while (blockchain.height < height) {
+      if (blockchain.height + 1 < height) commitForNextPeriod((defaultSigner +: generators)*)
+      if (blockchain.height < height) appendBlock()
+    }
+
   def appendMicroBlockE(txs: Transaction*): Either[Throwable, BlockId] =
     Try(appendMicroBlock(txs*)).toEither
 

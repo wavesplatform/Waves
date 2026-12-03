@@ -131,6 +131,15 @@ object FunctionIds {
   val CALCULATE_DELAY: Short     = 901
   val VALIDATE_CERT_CHAIN: Short = 902
   val SECP256VERIFY: Short       = 903
+  val VALIDATE_X509_CRL: Short   = 904
+
+  val DCAP_ISSUER_ROLE: Short         = 905
+  val DCAP_COLLATERAL_METADATA: Short = 906
+
+  val TDX_QUOTE_COLLATERAL_KEYS: Short = 907
+  val VERIFY_TDX_QUOTE: Short          = 908
+
+  val ED25519_VERIFY: Short = 909
 
   val BLS12_GROTH16_VERIFY_LIM: Short = 2400 // Reserved n id for generated limited functions
   val BN256_GROTH16_VERIFY_LIM: Short = 2450 // Reserved n id for generated limited functions
@@ -150,6 +159,8 @@ object FunctionIds {
   val ACCOUNTWAVESBALANCE: Short     = 1007
   val ACCOUNTASSETONLYBALANCE: Short = 1008
   val ACCOUNTSCRIPTHASH: Short       = 1009
+  val GENERATION_PERIOD: Short       = 1010
+  val IS_COMMITTED_GENERATOR: Short  = 1011
 
   val CALLDAPP: Short          = 1020
   val CALLDAPPREENTRANT: Short = 1021

@@ -96,6 +96,8 @@ object Common {
       def addressFromPublicKey(publicKey: ByteStr): Either[String, Address]               = ???
       def accountScript(addressOrAlias: Recipient): Option[Script]                        = ???
       def calculateDelay(gt: ByteStr, b: Long): Long                                      = ???
+      def generationPeriod(h: Int): Option[(start: Int, end: Int)]                        = ???
+      def isCommittedGenerator(g: ByteStr, p: Int): Boolean                               = ???
       def callScript(
           dApp: Address,
           func: String,
