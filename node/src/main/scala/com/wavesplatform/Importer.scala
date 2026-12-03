@@ -10,12 +10,13 @@ import com.wavesplatform.block.{Block, BlockHeader}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.consensus.{CachedVrf, PoSSelector}
-import com.wavesplatform.database.{DBExt, KeyTag, RDB}
+import com.wavesplatform.database.{DBExt, RDB}
 import com.wavesplatform.events.{BlockchainUpdateTriggers, UtxEvent}
 import com.wavesplatform.extensions.{Context, Extension}
 import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.history.StorageFactory
 import com.wavesplatform.lang.ValidationError
+import com.wavesplatform.lang.v1.evaluator.ScopeEvaluator
 import com.wavesplatform.metrics.ImportProbe
 import com.wavesplatform.mining.Miner
 import com.wavesplatform.network.BlockSnapshotResponse
@@ -154,13 +155,13 @@ object Importer extends ScorexLogging {
             CommonBlocksApi(
               settings.synchronizationSettings.maxRollback,
               blockchainUpdater,
-              Application.loadBlockMetaAt(rdb.db, blockchainUpdater),
+              Application.loadBlockMetaAt(rdb, blockchainUpdater),
               Application.loadBlockInfoAt(rdb, blockchainUpdater)
             )
           override def accountsApi: CommonAccountsApi =
             CommonAccountsApi(() => blockchainUpdater.snapshotBlockchain, rdb, blockchainUpdater)
           override def assetsApi: CommonAssetsApi =
-            CommonAssetsApi(() => blockchainUpdater.bestLiquidSnapshot.orEmpty, rdb.db, blockchainUpdater)
+            CommonAssetsApi(() => blockchainUpdater.bestLiquidSnapshot.orEmpty, rdb, blockchainUpdater)
           override def generatorsApi: CommonGeneratorsApi =
             CommonGeneratorsApi(rdb, blockchainUpdater)
         }
@@ -397,6 +398,13 @@ object Importer extends ScorexLogging {
   def main(args: Array[String]): Unit = {
     val importOptions = parseOptions(args)
     val settings      = loadSettings(importOptions.configFile)
+    log.info(s"Importer ${Version.VersionString}")
+    log.info(s"RIDE evaluator: ${ScopeEvaluator.mode}")
+    // A mismatch thrown inside an invoke can end up as a failed transaction, and the import would go on with a different state.
+    if (ScopeEvaluator.mode == ScopeEvaluator.Mode.Check) ScopeEvaluator.onMismatch = { message =>
+      log.error(s"Evaluator mismatch: ${message.take(20000)}")
+      Runtime.getRuntime.halt(3)
+    }
     Application.withKamon(settings.config) {
       def initFileStream(file: String, offset: Long): InputStream = {
         log.info(s"Opening import file: $file, offset=$offset")
@@ -449,13 +457,8 @@ object Importer extends ScorexLogging {
       val blocksFileOffset = importOptions.format match {
         case Formats.Binary =>
           var blocksOffset = 0L
-          rdb.db.iterateOver(KeyTag.BlockInfoAtHeight) { e =>
-            e.getKey match {
-              case Array(_, _, 0, 0, 0, 1) => // Skip genesis
-              case _ =>
-                val meta = com.wavesplatform.database.readBlockMeta(e.getValue)
-                blocksOffset += meta.size + 4
-            }
+          rdb.db.iterateBlockMeta(rdb.blockMetaHandle) { (height, meta) =>
+            if (height.toInt > 1) blocksOffset += meta.size + 4 // Skip genesis
           }
           blocksOffset
 
