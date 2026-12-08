@@ -2,6 +2,8 @@
 # JDK for now, because I need jmap, e.g. ijmap -dump:format=b,file=heap-dump.hprof
 FROM eclipse-temurin:17-jdk-jammy
 
+ARG TARGETARCH
+
 SHELL ["/bin/bash", "-c"]
 
 # async profiler
@@ -31,7 +33,8 @@ ENV RIDE_LOGBACK_CONFIG=$RIDE_INSTALL_PATH/doc/logback.xml
 # Add -e JEMALLOC_ENABLE=true to enable
 ENV MALLOC_CONF="prof:true,lg_prof_interval:29,lg_prof_sample:21"
 
-COPY target /tmp/
+COPY target/waves-ride-runner.tgz /tmp/
+COPY target/native/$TARGETARCH/conscrypt.jar $RIDE_INSTALL_PATH/lib/conscrypt.jar
 COPY main.conf $RIDE_CONFIG
 
 # Setup node
@@ -41,7 +44,7 @@ RUN mkdir -p $RDATA/heap-dumps/on-exit; \
     groupadd -r ride --gid=999; \
     useradd -r -g ride --uid=999 --home-dir=$RDATA --shell=/bin/bash ride; \
     # Unpack tgz packages
-    tar zxvf /tmp/waves-ride-runner.tgz -C $RIDE_INSTALL_PATH --strip-components=1; \
+    tar zxvf /tmp/waves-ride-runner.tgz --exclude='*/lib/org.conscrypt.conscrypt-openjdk-uber-*.jar' -C $RIDE_INSTALL_PATH --strip-components=1 || exit 1; \
     # Set permissions
     chown -R ride:ride $RDATA $RIDE_INSTALL_PATH && chmod 755 $RDATA; \
     # Cleanup

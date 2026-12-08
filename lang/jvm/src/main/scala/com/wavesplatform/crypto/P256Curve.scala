@@ -11,12 +11,16 @@ import java.security.interfaces.ECPublicKey
 import java.security.spec.{ECGenParameterSpec, ECParameterSpec, ECPoint, ECPublicKeySpec}
 import java.security.{AlgorithmParameters, KeyFactory, PublicKey, Signature}
 import java.time.Instant
-import java.util.{Collections, Date}
+import java.util.{Arrays, Collections, Date, HexFormat}
 import scala.annotation.tailrec
 import scala.jdk.CollectionConverters.SeqHasAsJava
 import scala.util.control.NonFatal
 
 object P256Curve extends StrictLogging {
+  // Production provisioning root published by Intel PCS for SGX and TDX.
+  private val intelSgxRootHash   = HexFormat.of().parseHex("44a0196b2b99f889b8e149e95b807a350e7424964399e885a7cbb8ccfab674d3")
+  private val ecdsaWithSha256Oid = "1.2.840.10045.4.3.2"
+
   private val signaturePool         = ThreadLocal.withInitial(() => Signature.getInstance("SHA256withECDSA", Provider.name))
   private val certPathValidatorPool = ThreadLocal.withInitial(() => CertPathValidator.getInstance("PKIX"))
   private val certificateFactory    = CertificateFactory.getInstance("X.509")
@@ -37,16 +41,25 @@ object P256Curve extends StrictLogging {
   }
 
   def validateCertChain(certificateChain: Seq[Array[Byte]], crls: Seq[Array[Byte]], timestamp: Long): Either[String, Array[Byte]] = try {
-    val certs = certificateChain.map(bs => certificateFactory.generateCertificate(new ByteArrayInputStream(bs)).asInstanceOf[X509Certificate])
+    val certs      = certificateChain.map(bs => certificateFactory.generateCertificate(new ByteArrayInputStream(bs)).asInstanceOf[X509Certificate])
+    val parsedCrls = crls.map(bs => certificateFactory.generateCRL(new ByteArrayInputStream(bs)).asInstanceOf[X509CRL])
 
-    validateCertChain(
-      certs.last,
-      certificateFactory.generateCertPath(certs.init.asJava),
-      crls.map(bs => certificateFactory.generateCRL(new ByteArrayInputStream(bs)).asInstanceOf[X509CRL]),
-      Date.from(Instant.ofEpochMilli(timestamp))
-    )
-
-    Right(publicKeyToBytes(certs.head.getPublicKey))
+    if (certs.size < 2) Left("Certificate chain must contain at least two certificates")
+    else if (!Arrays.equals(Sha256.hash(certs.last.getEncoded), intelSgxRootHash))
+      Left("Certificate chain must end at the Intel SGX Root CA")
+    else if (!certs.forall(_.getSigAlgOID == ecdsaWithSha256Oid))
+      Left("Certificate signatures must use ECDSA with SHA-256")
+    else if (!parsedCrls.forall(_.getSigAlgOID == ecdsaWithSha256Oid))
+      Left("CRL signatures must use ECDSA with SHA-256")
+    else {
+      validateCertChain(
+        certs.last,
+        certificateFactory.generateCertPath(certs.init.asJava),
+        parsedCrls,
+        Date.from(Instant.ofEpochMilli(timestamp))
+      )
+      Right(publicKeyToBytes(certs.head.getPublicKey))
+    }
   } catch {
     case NonFatal(e) =>
       logger.trace("Error validating certificate chain", e)

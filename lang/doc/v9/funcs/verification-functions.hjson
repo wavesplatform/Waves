@@ -351,7 +351,7 @@
     {
       name: "validateCertificateChain"
       params: [ "List[ByteVector]", "List[ByteVector]", "Int" ]
-      doc: "Validates TDX certificate chain."
+      doc: "Validates an Intel SGX or TDX certificate chain against the Intel SGX Root CA. Certificates and CRLs must use ECDSA with SHA-256."
       paramsDoc: [
         "certificate chain, from the most specific to the root."
         "CRLs for the respective certificates."

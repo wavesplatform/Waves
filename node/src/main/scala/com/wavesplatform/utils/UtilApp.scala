@@ -471,6 +471,7 @@ object UtilApp {
       val publicKey = Base64.decode("KdU/1vG5aM0TC1WRHYmV8ByD6oabSRj7vHVvqIWYn0h60Ihc/FT/NvVgBTMG8rnVnEF+AeojruMo22LjhGDo7A==")
       require(util.Arrays.equals(hash, Sha256.hash(message)), "hash mismatch")
       require(P256Curve.verify(message, signature, publicKey).explicitGet(), "invalid signature")
+      SgxCertificateSmokeTest.run()
 
       val blsSK1bs = new Array[Byte](32)
       Random.nextBytes(blsSK1bs)
