@@ -76,15 +76,26 @@ object Dependencies {
 
   val console = Seq("com.github.scopt" %% "scopt" % "4.2.0")
 
-  def amazonCorretto(c: String): ModuleID = ("software.amazon.cryptools" % "AmazonCorrettoCryptoProvider" % "2.5.0").classifier(c)
+  // Backs consensus P-256 checks; bump only with proof of identical results.
+  private val conscryptVersion = "2.10.0"
+  val conscryptLinuxClassifiers = Map("amd64" -> "linux-x86_64", "arm64" -> "linux-aarch_64")
+  val conscryptUberArtifact = "conscrypt-openjdk-uber"
+  val LinuxNative = config("linux-native")
+  val conscryptForLinux = conscryptLinuxClassifiers.values.toSeq.map { classifier =>
+    ("org.conscrypt" % "conscrypt-openjdk" % conscryptVersion).classifier(classifier)
+  }
+
+  def conscryptLinuxJar(report: UpdateReport, arch: String): File = {
+    val classifier = conscryptLinuxClassifiers(arch)
+    report.select(
+      configurationFilter(LinuxNative.name),
+      moduleFilter(organization = "org.conscrypt", name = "conscrypt-openjdk"),
+      artifactFilter(classifier = classifier)
+    ).headOption.getOrElse(sys.error(s"Conscrypt JAR for $classifier is missing from the update report"))
+  }
 
   val cryptoProviders = Seq(
-    // Windows x86_64, Windows x86, macOS x86_64, linux x86_64
-    // Backs consensus P-256 checks (p256Verify, validateCertificateChain); bump only with proof of identical results
-    "org.conscrypt" % "conscrypt-openjdk-uber" % "2.10.0",
-    // macOS aarch64
-    amazonCorretto("osx-aarch_64"),
-    // fallback Java
+    "org.conscrypt" % conscryptUberArtifact % conscryptVersion,
     "org.bouncycastle" % "bcprov-jdk18on" % "1.87"
   )
 
@@ -166,9 +177,7 @@ object Dependencies {
       "com.github.jbellis" % "jamm"     % "0.4.0", // Weighing caches
       "com.jprofiler"      % "jprofiler-probe-embedded" % "16.3.1", // ImportProbe; no-op without the JProfiler agent
       web3jModule("abi"),
-      "com.wavesplatform"         % "blst-java"                    % "0.3.15-1",
-      amazonCorretto("linux-x86_64") % Optional,
-      amazonCorretto("linux-aarch_64") % Optional
+      "com.wavesplatform"         % "blst-java"                    % "0.3.15-1"
     ) ++ console ++ logDeps ++ protobuf.value
   )
 

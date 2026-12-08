@@ -566,7 +566,7 @@ object CryptoContext {
       ) {
         case ARR(certChain) :: ARR(crls) :: CONST_LONG(timestamp) :: Nil =>
           (for {
-            _ <- Either.raiseWhen(certChain.isEmpty)("Certificate chain must contain at least one certificate")
+            _ <- Either.raiseWhen(certChain.size < 2)("Certificate chain must contain at least two certificates")
             _ <- Either.raiseWhen(certChain.length > 5)("Certificate chain can not contain more than 5 certificates")
             _ <- Either.raiseWhen(certChain.size - 1 != crls.size)(
               s"Certificate chain contains ${certChain.size} certificates and requires ${certChain.size - 1} CRLs, ${crls.size} provided"
