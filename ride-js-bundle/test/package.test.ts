@@ -68,7 +68,13 @@ describe("packed tarball", () => {
         [...fs.readFileSync(path.join(pkgDir, f), "utf8").matchAll(/require\("([^".][^"]*)"\)/g)].map((m) => m[1])
       )
     );
-    const undeclared = [...required].filter((r) => !isBuiltin(r) && !(r in (pkg.dependencies ?? {})));
+    const undeclared = [...required].filter((specifier) => {
+      const packageName = specifier
+        .split("/")
+        .slice(0, specifier.startsWith("@") ? 2 : 1)
+        .join("/");
+      return !isBuiltin(specifier) && !(packageName in (pkg.dependencies ?? {}));
+    });
     expect(required.size).toBeGreaterThan(0);
     expect(undeclared).toEqual([]);
   });

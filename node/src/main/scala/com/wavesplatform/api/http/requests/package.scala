@@ -2,6 +2,7 @@ package com.wavesplatform.api.http
 
 import cats.Applicative
 import com.wavesplatform.common.state.ByteStr
+import com.wavesplatform.common.utils.{Base58, Base64}
 import com.wavesplatform.crypto.{DigestLength, SignatureLength}
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.transaction.Asset.{IssuedAsset, Waves}
@@ -62,12 +63,17 @@ package object requests {
     }
   }
 
+  private val maxProofBase64Length = ((Proofs.MaxProofSizeRideV10 + 2) / 3) * 4
+
   implicit val proofsReads: Reads[Proofs] = Reads {
-    case JsArray(values) =>
+    case JsArray(values) if values.length <= Proofs.MaxProofs =>
       values.toList
         .traverse {
           case JsString(v) =>
-            JsSuccess(v).flatMap(s => ByteStr.decodeBase58(s).fold(e => JsError(JsonValidationError("invalid.base58", e.getMessage)), JsSuccess(_)))
+            val decoded =
+              if (v.startsWith("base64:")) Base64.tryDecodeWithLimit(v.substring(7), maxProofBase64Length)
+              else Base58.tryDecodeWithLimit(v)
+            decoded.fold(e => JsError(JsonValidationError("invalid.proofs", e.getMessage)), bytes => JsSuccess(ByteStr(bytes)))
           case _ => JsError("expected.string")
         }
         .flatMap(Proofs.create(_) match {

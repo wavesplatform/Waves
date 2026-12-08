@@ -1,15 +1,48 @@
 package com.wavesplatform.utils
 
+import com.wavesplatform.common.utils.Base58
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.state.Height
 import com.wavesplatform.test.*
+import org.bouncycastle.crypto.params.{MLDSAParameters, MLDSAPublicKeyParameters}
+import org.bouncycastle.crypto.signers.MLDSASigner
 import org.bouncycastle.util.encoders.Hex
 import play.api.libs.json.{JsObject, Json}
+
+import java.nio.charset.StandardCharsets
 
 class UtilAppSpec extends FreeSpec with WithDomain {
   private val withStateHashes = DomainPresets.RideV6.copy(dbSettings = DomainPresets.RideV6.dbSettings.copy(storeStateHashes = true))
 
   private def json(result: Either[String, Array[Byte]]): JsObject = Json.parse(result.value).as[JsObject]
+
+  "ML-DSA signing" - {
+    Seq(
+      44 -> (MLDSAParameters.ml_dsa_44, 2420),
+      65 -> (MLDSAParameters.ml_dsa_65, 3309),
+      87 -> (MLDSAParameters.ml_dsa_87, 4627)
+    ).foreach { case (level, (parameters, signatureSize)) =>
+      s"creates keys and signs input with ML-DSA-$level" in {
+        val keyPair = json(UtilApp.Actions.doCreateMlDsaKeyPair(level))
+        (keyPair \ "algorithm").as[String] shouldBe s"ML-DSA-$level"
+        val privateKeySeed = Base58.decode((keyPair \ "privateKeySeed").as[String])
+        val publicKeyBytes = Base58.decode((keyPair \ "publicKey").as[String])
+        val message = "RIDE ML-DSA".getBytes(StandardCharsets.UTF_8)
+        val signature = UtilApp.Actions.doSignMlDsa(level, privateKeySeed, message).value
+
+        signature.length shouldBe signatureSize
+        val verifier = new MLDSASigner
+        verifier.init(false, new MLDSAPublicKeyParameters(parameters, publicKeyBytes))
+        verifier.update(message, 0, message.length)
+        verifier.verifySignature(signature) shouldBe true
+      }
+    }
+
+    "rejects unsupported levels and invalid private key seeds" in {
+      UtilApp.Actions.doCreateMlDsaKeyPair(99) shouldBe Left("Invalid ML-DSA level: 99. Expected 44, 65, or 87")
+      UtilApp.Actions.doSignMlDsa(44, Array.emptyByteArray, Array.emptyByteArray) shouldBe Left("ML-DSA private key seed must be exactly 32 bytes")
+    }
+  }
 
   "state-hash" - {
     "shows the debug API state hash at the given height" in withDomain(withStateHashes) { d =>

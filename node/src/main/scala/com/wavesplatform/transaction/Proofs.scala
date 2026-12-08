@@ -20,20 +20,20 @@ case class Proofs(proofs: Seq[ByteStr]) {
 }
 
 object Proofs {
-  val Version: TxVersion      = 1: Byte
-  val MaxProofs: Int          = 8
-  val MaxProofSize: Int       = 64
-  val MaxProofStringSize: Int = base58Length(MaxProofSize)
+  val Version: TxVersion       = 1: Byte
+  val MaxProofs: Int           = 8
+  val MaxProofSize: Int        = 64
+  val MaxProofSizeRideV10: Int = 4627
+  val MaxProofStringSize: Int  = base58Length(MaxProofSize)
 
   lazy val empty = new Proofs(Nil)
 
-  def validate(proofs: Seq[ByteStr]): Either[ValidationError, Unit] = {
+  def validate(proofs: Seq[ByteStr], maxProofSize: Int = MaxProofSizeRideV10): Either[ValidationError, Unit] =
     for {
       _ <- Either.cond(proofs.lengthCompare(MaxProofs) <= 0, (), TooManyProofs(MaxProofs, proofs.length))
-      biggestProofSize = if (proofs.nonEmpty) proofs.map(_.arr.length).max else 0
-      _ <- Either.cond(biggestProofSize <= MaxProofSize, (), ToBigProof(MaxProofSize, biggestProofSize))
+      biggestProofSize = proofs.iterator.map(_.size).maxOption.getOrElse(0)
+      _ <- Either.cond(biggestProofSize <= maxProofSize, (), ToBigProof(maxProofSize, biggestProofSize))
     } yield ()
-  }
 
   def createWithBytes(proofs: Seq[ByteStr], parsedBytes: Array[Byte]): Either[ValidationError, Proofs] =
     validate(proofs) map { _ =>

@@ -11,7 +11,7 @@ class StrictEthSignatureChecksSpec extends FreeSpec with WithDomain {
       d.blockchain.strictEthSignatureChecks shouldBe false
     }
 
-    Seq(DeterministicFinality, AdjustedBlockRewardDistribution, FinalityImprovements).foreach { feature =>
+    Seq(DeterministicFinality, AdjustedBlockRewardDistribution, FinalityImprovements, RideV10).foreach { feature =>
       s"are on with ${feature.description} alone" in withDomain(TransactionStateSnapshot.addFeatures(feature)) { d =>
         d.blockchain.strictEthSignatureChecks shouldBe true
       }
