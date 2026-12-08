@@ -87,7 +87,8 @@ object FeeValidation {
               else if (blockchain.isFeatureActivated(BlockchainFeatures.SmartAccounts)) tx.bodyBytes().length
               else tx.bytes().length
 
-            baseFee + (payloadLength - 1) / 1024
+            val extraProofFeeUnits = proofFeeUnits(blockchain, tx)
+            baseFee + (payloadLength - 1) / 1024 + extraProofFeeUnits
           case itx: IssueTransaction =>
             val multiplier = if (blockchain.isNFT(itx)) NFTMultiplier else 1
 
@@ -113,10 +114,20 @@ object FeeValidation {
               }
               .toLong
 
+          case tx: Proven =>
+            baseFee + proofFeeUnits(blockchain, tx)
+
           case _ => baseFee
         }
       }
       .toRight(UnsupportedTransactionType)
+  }
+
+  private def proofFeeUnits(blockchain: Blockchain, tx: Proven): Long = {
+    val proofSize = tx.proofs.proofs.iterator.map(_.arr.length.toLong).sum
+    if (blockchain.isFeatureActivated(BlockchainFeatures.RideV10) && proofSize > Proofs.MaxProofs.toLong * Proofs.MaxProofSize)
+      (proofSize - 1) / 1024
+    else 0L
   }
 
   private def feeAfterSponsorship(txAsset: Asset, blockchain: Blockchain, tx: Transaction): Either[ValidationError, FeeInfo] = {

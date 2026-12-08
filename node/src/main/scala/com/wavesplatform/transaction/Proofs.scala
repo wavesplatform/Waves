@@ -28,12 +28,15 @@ object Proofs {
   lazy val empty = new Proofs(Nil)
 
   def validate(proofs: Seq[ByteStr]): Either[ValidationError, Unit] = {
-    for {
-      _ <- Either.cond(proofs.lengthCompare(MaxProofs) <= 0, (), TooManyProofs(MaxProofs, proofs.length))
-      biggestProofSize = if (proofs.nonEmpty) proofs.map(_.arr.length).max else 0
-      _ <- Either.cond(biggestProofSize <= MaxProofSize, (), ToBigProof(MaxProofSize, biggestProofSize))
-    } yield ()
+    Either.cond(proofs.lengthCompare(MaxProofs) <= 0, (), TooManyProofs(MaxProofs, proofs.length))
   }
+
+  def validateLegacySize(proofs: Seq[ByteStr]): Either[ValidationError, Unit] =
+    Either.cond(
+      proofs.forall(_.arr.length <= MaxProofSize),
+      (),
+      ToBigProof(MaxProofSize, proofs.map(_.arr.length).max)
+    )
 
   def createWithBytes(proofs: Seq[ByteStr], parsedBytes: Array[Byte]): Either[ValidationError, Proofs] =
     validate(proofs) map { _ =>

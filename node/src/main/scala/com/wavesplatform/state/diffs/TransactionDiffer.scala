@@ -126,6 +126,7 @@ object TransactionDiffer {
       stats.commonValidation
         .measureForType(tx.tpe) {
           for {
+            _ <- CommonValidation.validateProofSize(blockchain, tx)
             _ <- CommonValidation.disallowFromAnotherNetwork(tx, AddressScheme.current.chainId)
             _ <- CommonValidation.disallowTxFromFuture(blockchain.settings.functionalitySettings, currentBlockTs, tx)
             _ <- CommonValidation.disallowTxFromPast(blockchain.settings.functionalitySettings, prevBlockTs, tx)

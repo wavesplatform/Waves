@@ -1,18 +1,49 @@
 package com.wavesplatform.transaction
 
+import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.db.WithState.AddrWithBalance
 import com.wavesplatform.features.BlockchainFeatures as BF
+import com.wavesplatform.features.BlockchainFeatures.RideV10
 import com.wavesplatform.history.settingsWithFeatures
 import com.wavesplatform.lang.directives.values.V5
 import com.wavesplatform.lang.v1.compiler.TestCompiler
+import com.wavesplatform.settings.TestFunctionalitySettings
+import com.wavesplatform.state.diffs.{CommonValidation, FeeValidation}
+import com.wavesplatform.state.diffs.FeeValidation.FeeUnit
 import com.wavesplatform.test.DomainPresets.*
 import com.wavesplatform.test.{FreeSpec, NumericExt}
 import com.wavesplatform.transaction.Asset.Waves
 import com.wavesplatform.transaction.smart.{InvokeScriptTransaction, SetScriptTransaction}
+import com.wavesplatform.transaction.TxValidationError.ToBigProof
 
 class TransactionFeeSpec extends FreeSpec with WithDomain {
+  "proof size" - {
+    "remains limited before Ride V10 activation" in {
+      val sender = TxHelpers.signer(1)
+      val tx = TxHelpers.transfer(sender).copy(proofs = Proofs(ByteStr(Array.fill(65)(1.toByte))))
+
+      withDomain(domainSettingsWithFS(TestFunctionalitySettings.Enabled), Seq(AddrWithBalance(sender.toAddress, 10.waves))) { d =>
+        CommonValidation.validateProofSize(d.blockchain, tx) shouldBe Left(ToBigProof(64, 65))
+      }
+    }
+
+    "charges proof payload size like data after Ride V10 activation" in {
+      val sender = TxHelpers.signer(1)
+      val recipient = TxHelpers.signer(2)
+      val tx = TxHelpers.transfer(sender, recipient.toAddress, 1).copy(proofs = Proofs(ByteStr(Array.fill(1025)(1.toByte))))
+
+      withDomain(
+        domainSettingsWithFS(TestFunctionalitySettings.withFeatures(RideV10)),
+        Seq(AddrWithBalance(sender.toAddress, 10.waves), AddrWithBalance(recipient.toAddress, 10.waves))
+      ) { d =>
+        CommonValidation.validateProofSize(d.blockchain, tx) shouldBe Right(())
+        FeeValidation.getMinFee(d.blockchain, tx).explicitGet().minFeeInWaves shouldBe 2 * FeeUnit
+      }
+    }
+  }
+
   "invoke script" - {
     "with transfer and payment" in {
       val dAppAccount = TxHelpers.defaultSigner
