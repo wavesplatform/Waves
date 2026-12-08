@@ -20,10 +20,11 @@ case class Proofs(proofs: Seq[ByteStr]) {
 }
 
 object Proofs {
-  val Version: TxVersion      = 1: Byte
-  val MaxProofs: Int          = 8
-  val MaxProofSize: Int       = 64
-  val MaxProofStringSize: Int = base58Length(MaxProofSize)
+  val Version: TxVersion       = 1: Byte
+  val MaxProofs: Int           = 8
+  val MaxProofSize: Int        = 64
+  val MaxProofSizeRideV10: Int = 4627
+  val MaxProofStringSize: Int  = base58Length(MaxProofSize)
 
   lazy val empty = new Proofs(Nil)
 
@@ -32,11 +33,15 @@ object Proofs {
   }
 
   def validateLegacySize(proofs: Seq[ByteStr]): Either[ValidationError, Unit] =
-    Either.cond(
-      proofs.forall(_.arr.length <= MaxProofSize),
-      (),
-      ToBigProof(MaxProofSize, proofs.map(_.arr.length).max)
-    )
+    validateProofSize(proofs, MaxProofSize)
+
+  def validateRideV10Size(proofs: Seq[ByteStr]): Either[ValidationError, Unit] =
+    validateProofSize(proofs, MaxProofSizeRideV10)
+
+  private def validateProofSize(proofs: Seq[ByteStr], max: Int): Either[ValidationError, Unit] = {
+    val biggestProofSize = proofs.iterator.map(_.arr.length).maxOption.getOrElse(0)
+    Either.cond(biggestProofSize <= max, (), ToBigProof(max, biggestProofSize))
+  }
 
   def createWithBytes(proofs: Seq[ByteStr], parsedBytes: Array[Byte]): Either[ValidationError, Proofs] =
     validate(proofs) map { _ =>

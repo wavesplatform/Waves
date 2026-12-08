@@ -148,7 +148,7 @@ object CommonValidation {
     case proven: Proven if !blockchain.isFeatureActivated(BlockchainFeatures.RideV10) =>
       Proofs.validate(proven.proofs.proofs).flatMap(_ => Proofs.validateLegacySize(proven.proofs.proofs))
     case proven: Proven =>
-      Proofs.validate(proven.proofs.proofs)
+      Proofs.validate(proven.proofs.proofs).flatMap(_ => Proofs.validateRideV10Size(proven.proofs.proofs))
     case _ => Right(())
   }
 

@@ -42,6 +42,17 @@ class TransactionFeeSpec extends FreeSpec with WithDomain {
         FeeValidation.getMinFee(d.blockchain, tx).explicitGet().minFeeInWaves shouldBe 2 * FeeUnit
       }
     }
+
+    "limits each proof to the largest ML-DSA signature after Ride V10 activation" in {
+      val sender = TxHelpers.signer(1)
+      val allowed = TxHelpers.transfer(sender).copy(proofs = Proofs(ByteStr(Array.fill(Proofs.MaxProofSizeRideV10)(1.toByte))))
+      val oversized = TxHelpers.transfer(sender).copy(proofs = Proofs(ByteStr(Array.fill(Proofs.MaxProofSizeRideV10 + 1)(1.toByte))))
+
+      withDomain(domainSettingsWithFS(TestFunctionalitySettings.withFeatures(RideV10)), Seq(AddrWithBalance(sender.toAddress, 10.waves))) { d =>
+        CommonValidation.validateProofSize(d.blockchain, allowed) shouldBe Right(())
+        CommonValidation.validateProofSize(d.blockchain, oversized) shouldBe Left(ToBigProof(Proofs.MaxProofSizeRideV10, Proofs.MaxProofSizeRideV10 + 1))
+      }
+    }
   }
 
   "invoke script" - {
