@@ -2,7 +2,6 @@ package com.wavesplatform.state.diffs
 
 import cats.syntax.either.*
 import com.wavesplatform.consensus.GeneratingBalanceProvider
-import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.state.*
 import com.wavesplatform.transaction.CommitToGenerationTransaction

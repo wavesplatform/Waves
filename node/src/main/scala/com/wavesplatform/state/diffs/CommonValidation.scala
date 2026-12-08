@@ -145,10 +145,9 @@ object CommonValidation {
     )
 
   def validateProofSize(blockchain: Blockchain, tx: Transaction): Either[ValidationError, Unit] = tx match {
-    case proven: Proven if !blockchain.isFeatureActivated(BlockchainFeatures.RideV10) =>
-      Proofs.validate(proven.proofs.proofs).flatMap(_ => Proofs.validateLegacySize(proven.proofs.proofs))
     case proven: Proven =>
-      Proofs.validate(proven.proofs.proofs).flatMap(_ => Proofs.validateRideV10Size(proven.proofs.proofs))
+      val maxProofSize = if (blockchain.isFeatureActivated(BlockchainFeatures.RideV10)) Proofs.MaxProofSizeRideV10 else Proofs.MaxProofSize
+      Proofs.validate(proven.proofs.proofs, maxProofSize)
     case _ => Right(())
   }
 

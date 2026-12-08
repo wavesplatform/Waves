@@ -77,7 +77,7 @@ object FeeValidation {
     FeeConstants
       .get(tx.tpe)
       .map { baseFee =>
-        tx match {
+        val typeFee: Long = tx match {
           case tx: MassTransferTransaction =>
             baseFee + (tx.transfers.size + 1) / 2
           case tx: DataTransaction =>
@@ -87,8 +87,7 @@ object FeeValidation {
               else if (blockchain.isFeatureActivated(BlockchainFeatures.SmartAccounts)) tx.bodyBytes().length
               else tx.bytes().length
 
-            val extraProofFeeUnits = proofFeeUnits(blockchain, tx)
-            baseFee + (payloadLength - 1) / 1024 + extraProofFeeUnits
+            baseFee + (payloadLength - 1) / 1024
           case itx: IssueTransaction =>
             val multiplier = if (blockchain.isNFT(itx)) NFTMultiplier else 1
 
@@ -114,10 +113,11 @@ object FeeValidation {
               }
               .toLong
 
-          case tx: Proven =>
-            baseFee + proofFeeUnits(blockchain, tx)
-
           case _ => baseFee
+        }
+        tx match {
+          case proven: Proven => typeFee + proofFeeUnits(blockchain, proven)
+          case _              => typeFee
         }
       }
       .toRight(UnsupportedTransactionType)

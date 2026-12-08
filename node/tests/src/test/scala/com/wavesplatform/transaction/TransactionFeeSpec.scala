@@ -1,5 +1,6 @@
 package com.wavesplatform.transaction
 
+import com.wavesplatform.api.http.requests.{proofsReads, proofsWrites}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.db.WithDomain
@@ -17,9 +18,22 @@ import com.wavesplatform.test.{FreeSpec, NumericExt}
 import com.wavesplatform.transaction.Asset.Waves
 import com.wavesplatform.transaction.smart.{InvokeScriptTransaction, SetScriptTransaction}
 import com.wavesplatform.transaction.TxValidationError.ToBigProof
+import play.api.libs.json.{JsArray, JsString}
 
 class TransactionFeeSpec extends FreeSpec with WithDomain {
   "proof size" - {
+    "round-trips both legacy and long JSON proofs and rejects oversized proofs" in {
+      val legacy = ByteStr.fill(Proofs.MaxProofSize)(1)
+      val long = ByteStr.fill(Proofs.MaxProofSizeRideV10)(1)
+      val proofs = Proofs(legacy, long)
+      proofsReads.reads(proofsWrites.writes(proofs)).get shouldBe proofs
+      proofsReads.reads(JsArray(Seq(JsString("1" * 192)))).isSuccess shouldBe true
+      proofsReads.reads(JsArray(Seq(JsString("1" * 193)))).isError shouldBe true
+      val oversized = Proofs(ByteStr.fill(Proofs.MaxProofSizeRideV10 + 1)(1))
+      proofsReads.reads(proofsWrites.writes(oversized)).isError shouldBe true
+      Proofs.fromBytes(oversized.bytes()) shouldBe Left(ToBigProof(Proofs.MaxProofSizeRideV10, Proofs.MaxProofSizeRideV10 + 1))
+    }
+
     "remains limited before Ride V10 activation" in {
       val sender = TxHelpers.signer(1)
       val tx = TxHelpers.transfer(sender).copy(proofs = Proofs(ByteStr(Array.fill(65)(1.toByte))))
@@ -40,6 +54,10 @@ class TransactionFeeSpec extends FreeSpec with WithDomain {
       ) { d =>
         CommonValidation.validateProofSize(d.blockchain, tx) shouldBe Right(())
         FeeValidation.getMinFee(d.blockchain, tx).explicitGet().minFeeInWaves shouldBe 2 * FeeUnit
+        val massTransfer = TxHelpers.massTransfer(sender)
+        val baseFee = FeeValidation.getMinFee(d.blockchain, massTransfer).explicitGet().minFeeInWaves
+        val withLongProof = massTransfer.copy(proofs = tx.proofs)
+        FeeValidation.getMinFee(d.blockchain, withLongProof).explicitGet().minFeeInWaves shouldBe baseFee + FeeUnit
       }
     }
 
