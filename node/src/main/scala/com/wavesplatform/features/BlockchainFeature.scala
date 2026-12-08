@@ -36,6 +36,8 @@ object BlockchainFeatures {
   val LeaseExpiration         = BlockchainFeature(28, "Lease Expiration")
   val ContinuationTransaction = BlockchainFeature(29, "Continuation Transaction")
 
+  val RideV10 = BlockchainFeature(30, "Ride V10")
+
   // When next fork-parameter is created, you must replace all uses of the DummyFeature with the new one.
   val Dummy = BlockchainFeature(-1, "Non Votable!")
 
@@ -66,7 +68,8 @@ object BlockchainFeatures {
     EcrecoverFix,
     DeterministicFinality,
     AdjustedBlockRewardDistribution,
-    FinalityImprovements
+    FinalityImprovements,
+    RideV10
   ).map(f => f.id -> f).toMap
 
   val implemented: Set[Short] = dict.keySet

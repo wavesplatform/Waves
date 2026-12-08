@@ -14,6 +14,7 @@ import com.wavesplatform.lang.v1.compiler.{CompilerContext, Terms}
 import com.wavesplatform.lang.v1.evaluator.Contextful.NoContext
 import com.wavesplatform.lang.v1.evaluator.ContextfulVal
 import com.wavesplatform.lang.v1.evaluator.FunctionIds.*
+import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.MlDsa
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA.DigestAlgorithm
 import com.wavesplatform.lang.v1.evaluator.ctx.{BaseFunction, EvaluationContext, NativeFunction}
 import com.wavesplatform.lang.v1.{BaseGlobal, CTX}
@@ -612,6 +613,23 @@ object CryptoContext {
           )
       }
 
+    def mlDsaVerify(algorithm: MlDsa, id: Short, complexity: Long): BaseFunction[NoContext] = {
+      val name = s"mlDsa${algorithm.level}Verify"
+      NativeFunction(name, complexity, id, BOOLEAN, ("message", BYTESTR), ("sig", BYTESTR), ("pub", BYTESTR)) {
+        case CONST_BYTESTR(msg) :: CONST_BYTESTR(_) :: CONST_BYTESTR(_) :: Nil if msg.size > DataTxMaxBytes =>
+          Left(s"Invalid message size = ${msg.size} bytes, must be not greater than ${DataTxMaxBytes / 1024} KB")
+        case CONST_BYTESTR(msg) :: CONST_BYTESTR(sig) :: CONST_BYTESTR(pub) :: Nil =>
+          Right(
+            CONST_BOOLEAN(
+              sig.size == algorithm.signatureSize &&
+                pub.size == algorithm.publicKeySize &&
+                global.mlDsaVerify(algorithm, msg.arr, sig.arr, pub.arr)
+            )
+          )
+        case xs => notImplemented[Id, EVALUATED](s"$name(message: ByteVector, sig: ByteVector, pub: ByteVector)", xs)
+      }
+    }
+
     val v1Functions =
       Array(
         keccak256F,
@@ -679,6 +697,16 @@ object CryptoContext {
       case V4 | V5      => fromV4Ctx
       case V6 | V7 | V8 => fromV6Ctx
       case V9           => fromV9Ctx
+      case V10 =>
+        fromV9Ctx |+| CTX[NoContext](
+          Seq(),
+          Map(),
+          Array(
+            mlDsaVerify(MlDsa.MlDsa44, MLDSA44VERIFY, 250),
+            mlDsaVerify(MlDsa.MlDsa65, MLDSA65VERIFY, 350),
+            mlDsaVerify(MlDsa.MlDsa87, MLDSA87VERIFY, 450)
+          )
+        )
     }
   }
 

@@ -164,10 +164,10 @@ object CommonValidation {
           .toMap
 
       def scriptVersionActivation(sc: Script): Either[ActivationError, T] = sc.stdLibVersion match {
-        case V1 | V2 | V3 if sc.containsArray => barrierByVersion(V4)
-        case V1 | V2 if sc.containsBlockV2()  => barrierByVersion(V3)
-        case V1 | V2                          => Right(tx)
-        case V3 | V4 | V5 | V6 | V7 | V8 | V9 => barrierByVersion(sc.stdLibVersion)
+        case V1 | V2 | V3 if sc.containsArray       => barrierByVersion(V4)
+        case V1 | V2 if sc.containsBlockV2()        => barrierByVersion(V3)
+        case V1 | V2                                => Right(tx)
+        case V3 | V4 | V5 | V6 | V7 | V8 | V9 | V10 => barrierByVersion(sc.stdLibVersion)
       }
 
       def oldScriptVersionDeactivation(sc: Script): Either[ActivationError, Unit] = sc.stdLibVersion match {

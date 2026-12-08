@@ -694,4 +694,21 @@ class SetScriptTransactionDiffTest extends PropSpec with WithDomain {
       }
     }
   }
+
+  property("RIDE V10 scripts require the Ride V10 feature") {
+    import com.wavesplatform.features.RideVersionProvider.RideVersionBlockchainExt
+
+    val sender = TxHelpers.defaultSigner
+    val script = TestCompiler(V10).compileExpression("!mlDsa44Verify(base64'', base64'', base64'')")
+
+    withDomain(DomainPresets.DeterministicFinality, AddrWithBalance.enoughBalances(sender)) { d =>
+      d.blockchain.actualRideVersion shouldBe V9
+      d.appendBlockE(TxHelpers.setScript(sender, script)) should produce(s"${RideV10.description} feature has not been activated yet")
+    }
+
+    withDomain(DomainPresets.settingsForRide(V10), AddrWithBalance.enoughBalances(sender)) { d =>
+      d.blockchain.actualRideVersion shouldBe V10
+      d.appendAndAssertSucceed(TxHelpers.setScript(sender, script))
+    }
+  }
 }

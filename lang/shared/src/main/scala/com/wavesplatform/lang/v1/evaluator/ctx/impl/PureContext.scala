@@ -2152,12 +2152,12 @@ object PureContext {
 
   def build(version: StdLibVersion, useNewPowPrecision: Boolean): CTX[NoContext] =
     version match {
-      case V1 | V2 => v1V2Ctx(useNewPowPrecision)
-      case V3      => v3Ctx(useNewPowPrecision)
-      case V4      => v4Ctx(useNewPowPrecision)
-      case V5      => v5Ctx(useNewPowPrecision)
-      case V6 | V7 => v6Ctx
-      case V8      => v8Ctx
-      case V9      => v9Ctx
+      case V1 | V2  => v1V2Ctx(useNewPowPrecision)
+      case V3       => v3Ctx(useNewPowPrecision)
+      case V4       => v4Ctx(useNewPowPrecision)
+      case V5       => v5Ctx(useNewPowPrecision)
+      case V6 | V7  => v6Ctx
+      case V8       => v8Ctx
+      case V9 | V10 => v9Ctx
     }
 }
