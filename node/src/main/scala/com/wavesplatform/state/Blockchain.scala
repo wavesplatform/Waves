@@ -214,6 +214,9 @@ object Blockchain {
     def isFeatureActivated(feature: BlockchainFeature, height: Int = blockchain.height): Boolean =
       blockchain.activatedFeatures.get(feature.id).exists(_ <= Height(height))
 
+    def isFinalityImprovementsActivated(height: Int = blockchain.height): Boolean =
+      isFeatureActivated(BlockchainFeatures.FinalityImprovements, height) || isFeatureActivated(BlockchainFeatures.RideV10, height)
+
     def activatedFeaturesAt(height: Int): Set[Short] =
       blockchain.activatedFeatures.collect {
         case (featureId, activationHeight) if Height(height) >= activationHeight => featureId
@@ -273,7 +276,12 @@ object Blockchain {
 
     // Came with whichever of these features activates first
     def strictEthSignatureChecks: Boolean =
-      Seq(BlockchainFeatures.DeterministicFinality, BlockchainFeatures.AdjustedBlockRewardDistribution, BlockchainFeatures.FinalityImprovements)
+      Seq(
+        BlockchainFeatures.DeterministicFinality,
+        BlockchainFeatures.AdjustedBlockRewardDistribution,
+        BlockchainFeatures.FinalityImprovements,
+        BlockchainFeatures.RideV10
+      )
         .exists(isFeatureActivated(_))
 
     // AdjustedBlockRewardDistribution supersedes BoostBlockReward: the block reward it votes on is already the full amount issued per block

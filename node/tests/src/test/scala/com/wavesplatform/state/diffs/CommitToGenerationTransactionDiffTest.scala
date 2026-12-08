@@ -89,6 +89,15 @@ class CommitToGenerationTransactionDiffTest extends FreeSpec with WithDomain {
         d.appendBlock(original)
       }
 
+    "is bound to the sender since Ride V10" in
+      withDomain(
+        DeterministicFinality.addFeatures(BlockchainFeatures.RideV10),
+        AddrWithBalance.enoughBalances(sender, otherSender)
+      ) { d =>
+        d.appendBlockE(TxHelpers.commitToGeneration(periodStart, sender)) should produce("Invalid commitment signature")
+        d.appendBlock(TxHelpers.commitToGeneration(periodStart, sender, senderBound = true))
+      }
+
     "switches to the bound form at the activation height" in {
       val activationHeight = 4
       withDomain(

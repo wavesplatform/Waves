@@ -11,7 +11,7 @@ import com.wavesplatform.transaction.TxValidationError.{ActivationError, Generic
 object CommitToGenerationTransactionDiff {
   def apply(blockchain: Blockchain)(tx: CommitToGenerationTransaction): Either[ValidationError, StateSnapshot] = {
     val sender      = tx.sender.toAddress
-    val senderBound = blockchain.isFeatureActivated(BlockchainFeatures.FinalityImprovements)
+    val senderBound = blockchain.isFinalityImprovementsActivated()
 
     for {
       current <- blockchain.currentGenerationPeriod.toRight(ActivationError("DeterministicFinality is not yet activated"))

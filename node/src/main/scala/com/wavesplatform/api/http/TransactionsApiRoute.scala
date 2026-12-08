@@ -194,7 +194,7 @@ case class TransactionsApiRoute(
   private def nextGenerationPeriodStart: Option[Int] = blockchain.currentGenerationPeriod.map(_.next.start.toInt)
 
   // The transaction goes into a block after the current one
-  private def popSenderBound: Boolean = blockchain.isFeatureActivated(BlockchainFeatures.FinalityImprovements, blockchain.height + 1)
+  private def popSenderBound: Boolean = blockchain.isFinalityImprovementsActivated(blockchain.height + 1)
 
   def signWithSigner: Route = path(AddrSegment) { address =>
     jsonPost[JsObject](

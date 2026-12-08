@@ -13,7 +13,7 @@ object TransactionFactory {
 
   /** @param popSenderBound
     *   whether a CommitToGeneration's proof of possession names its sender, as it must once [[features.BlockchainFeatures.FinalityImprovements]]
-    *   is activated
+    *   or [[features.BlockchainFeatures.RideV10]] is activated
     */
   def parseRequestAndSign(
       request: JsObject,
