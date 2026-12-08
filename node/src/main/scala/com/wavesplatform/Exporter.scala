@@ -151,7 +151,7 @@ object Exporter extends ScorexLogging {
     val blockMetaIterator: DataIterator[BlockMeta] =
       new DataIterator[BlockMeta](
         rdb.db,
-        rdb.db.getDefaultColumnFamily,
+        rdb.blockMetaHandle.handle,
         KeyTag.BlockInfoAtHeight.prefixBytes,
         readBlockMeta
       )
@@ -241,16 +241,12 @@ object Exporter extends ScorexLogging {
       .setTotalOrderSeek(true)
     private val dbIterator = db.newIterator(cfHandle, readOptions)
 
-    // Keys are the prefix followed by the height; `key()` copies over JNI, so it's read once.
-    private def hasPrefix(key: Array[Byte]): Boolean =
-      key.length >= prefixBytes.length && java.util.Arrays.equals(key, 0, prefixBytes.length, prefixBytes, 0, prefixBytes.length)
-
     dbIterator.seek(prefixBytes)
 
     @tailrec
     override final def computeNext(): (Int, A) = {
       val key = if (dbIterator.isValid) dbIterator.key() else null
-      if (key != null && hasPrefix(key)) {
+      if (key != null && key.startsWith(prefixBytes)) {
         val p = prefixBytes.length
         if (key.length < p + Ints.BYTES) throw new IllegalStateException(s"Corrupted key without a height: ${HexFormat.of().formatHex(key)}")
         val h = Ints.fromBytes(key(p), key(p + 1), key(p + 2), key(p + 3))
