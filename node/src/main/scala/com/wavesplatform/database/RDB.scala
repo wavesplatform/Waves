@@ -55,6 +55,10 @@ object RDB extends StrictLogging {
   case class OptionsWithResources[A](options: A, resources: Seq[RocksObject])
 
   def open(settings: DBSettings): RDB = {
+    val compactionDelays = settings.rocksdb.bottommostFileCompactionDelay
+    val unknownFamilies  = compactionDelays.keySet -- Set("default", TxMetaCF, TxCF, TxSnapshotCF, ApiCF, DataHistoryCF, InvokeResultsCF, ByHeightCF)
+    require(unknownFamilies.isEmpty, s"Unknown column families in bottommost-file-compaction-delay: ${unknownFamilies.toSeq.sorted.mkString(", ")}")
+
     val file = new File(settings.directory)
     checkDbDir(file.toPath)
     logger.debug(s"Open DB at ${settings.directory}")
@@ -70,17 +74,17 @@ object RDB extends StrictLogging {
     val txMetaCache     = newCache(settings.rocksdb.txMetaCacheSize)
     val txCache         = newCache(settings.rocksdb.txCacheSize)
     val txSnapshotCache = newCache(settings.rocksdb.txSnapshotCacheSize)
-    val defaultCfOptions =
-      newColumnFamilyOptions(12.0, 16 << 10, mainCache, settings.rocksdb.writeBufferSize)
-    val txMetaCfOptions =
-      newColumnFamilyOptions(10.0, 2 << 10, txMetaCache, settings.rocksdb.writeBufferSize)
-    val txCfOptions = newColumnFamilyOptions(10.0, 2 << 10, txCache, settings.rocksdb.writeBufferSize)
-    val txSnapshotCfOptions =
-      newColumnFamilyOptions(10.0, 2 << 10, txSnapshotCache, settings.rocksdb.writeBufferSize)
-    val apiCfOptions           = newColumnFamilyOptions(10.0, 2 << 10, apiCache, settings.rocksdb.writeBufferSize)
-    val dataHistoryCfOptions   = newColumnFamilyOptions(12.0, 16 << 10, mainCache, settings.rocksdb.writeBufferSize)
-    val invokeResultsCfOptions = newColumnFamilyOptions(10.0, 2 << 10, apiCache, settings.rocksdb.writeBufferSize)
-    val byHeightCfOptions      = newColumnFamilyOptions(10.0, 4 << 10, mainCache, settings.rocksdb.writeBufferSize, tagFirst = false)
+    def cfOptions(name: String, bitsPerKey: Double, blockSize: Long, cache: Cache, tagFirst: Boolean = true) =
+      newColumnFamilyOptions(bitsPerKey, blockSize, cache, settings.rocksdb.writeBufferSize, compactionDelays.getOrElse(name, 0L), tagFirst)
+
+    val defaultCfOptions       = cfOptions("default", 12.0, 16 << 10, mainCache)
+    val txMetaCfOptions        = cfOptions(TxMetaCF, 10.0, 2 << 10, txMetaCache)
+    val txCfOptions            = cfOptions(TxCF, 10.0, 2 << 10, txCache)
+    val txSnapshotCfOptions    = cfOptions(TxSnapshotCF, 10.0, 2 << 10, txSnapshotCache)
+    val apiCfOptions           = cfOptions(ApiCF, 10.0, 2 << 10, apiCache)
+    val dataHistoryCfOptions   = cfOptions(DataHistoryCF, 12.0, 16 << 10, mainCache)
+    val invokeResultsCfOptions = cfOptions(InvokeResultsCF, 10.0, 2 << 10, apiCache)
+    val byHeightCfOptions      = cfOptions(ByHeightCF, 10.0, 4 << 10, mainCache, tagFirst = false)
     val db = RocksDB.open(
       dbOptions.options,
       settings.directory,
@@ -88,13 +92,14 @@ object RDB extends StrictLogging {
         new ColumnFamilyDescriptor(
           RocksDB.DEFAULT_COLUMN_FAMILY,
           defaultCfOptions.options
-            .setMaxWriteBufferNumber(3)
+            .setMinWriteBufferNumberToMerge(2)
+            .setMaxWriteBufferNumber(4)
             .setCfPaths(Seq(new DbPath(new File(dbDir, "default").toPath, 0L)).asJava)
         ),
         new ColumnFamilyDescriptor(
           TxMetaCF.utf8Bytes,
           txMetaCfOptions.options
-            .optimizeForPointLookup(16 << 20) // Iterators might not work with this option
+            .optimizeForPointLookup(32) // Iterators might not work with this option; TODO: bind to tx-meta-cache-size
             .setDisableAutoCompactions(true)
             .setCfPaths(Seq(new DbPath(new File(dbDir, TxMetaCF).toPath, 0L)).asJava)
         ),
@@ -192,13 +197,24 @@ object RDB extends StrictLogging {
       blockSize: Long,
       blockCache: Cache,
       writeBufferSize: SizeInBytes,
-      tagFirst: Boolean = true
+      bottommostFileCompactionDelay: Long,
+      tagFirst: Boolean
   ): OptionsWithResources[ColumnFamilyOptions] = {
+    // RocksDB JNI has no dedicated setter for this option.
+    val options =
+      if (bottommostFileCompactionDelay == 0L) new ColumnFamilyOptions()
+      else {
+        val properties = new util.Properties()
+        properties.setProperty("bottommost_file_compaction_delay", bottommostFileCompactionDelay.toString)
+        Option(ColumnFamilyOptions.getColumnFamilyOptionsFromProps(properties))
+          .getOrElse(throw new IllegalStateException("RocksDB could not set bottommost_file_compaction_delay"))
+      }
     val bloomFilter = new BloomFilter(bitsPerKey)
     // Cuts compaction output at the 2-byte key tag; meaningless when the key starts with a height instead
     val sstPartitionerFactory = Option.when(tagFirst)(new SstPartitionerFixedPrefixFactory(2))
 
-    val options = new ColumnFamilyOptions()
+    options
+      .setInplaceUpdateSupport(true)
       .setTableFormatConfig(
         new BlockBasedTableConfig()
           .setFilterPolicy(bloomFilter)

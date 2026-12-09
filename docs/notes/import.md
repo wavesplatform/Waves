@@ -35,6 +35,42 @@ Past height 2M testnet blocks are dominated by dApp invocations: from 2146124 to
 
 A full testnet import with all the changes, on an Apple silicon Mac with `rocksdb.main-cache-size = 2G`, reached height 2137047 in 51 minutes; `rocksdb.write.self` counts one write per block, which gives the height per statistics window. Up to about 1.8M the database took 15 to 25% of each window; past 2.15M it takes 4 to 5% (10 to 25 s per 10 minutes, no stalls, compaction keeping up), throughput drops to 50 to 180 blocks per second, and the rest is script execution. Block size is not worth tuning there: SST reads take 2 to 3 s per window, filter and index partitions mostly hit the cache, and the many data block misses are compaction reads, which bypass the cache.
 
+## RocksDB write amplification on mainnet
+
+The December 2026 mainnet import on `scope-and-cfs-only` wrote 689.43 GiB of SSTs across seven RocksDB sessions on the same database. Compactions wrote 477.63 GiB, regular flushes 210.54 GiB, and startup and recovery 1.27 GiB. Logical writes and WAL writes were each estimated at about 427 GiB. Write amplification was about **2.61× including WAL** (`(SST bytes + WAL bytes) / logical bytes`) and **1.61× for SSTs alone**.
+
+Match `compaction_started` and `compaction_finished` by job within each `LOG` or `LOG.old.*` file to attribute output bytes to a column family and a compaction reason. Sum successful `table_file_creation` events for SST bytes, including flush and recovery output. The mainnet run had RocksDB statistics disabled, so the logical and WAL totals are estimates from the periodic log dumps and retained WAL and flush data. For the next test, enable statistics and capture the logical and WAL byte counter deltas at the start and end of each session.
+
+`BottommostFiles` compactions wrote 162.52 GiB. Four column families accounted for 156.09 GiB of that output, with equal aggregate input and output record counts in each family.
+
+| Column family | `BottommostFiles` output (GiB) |
+| --- | ---: |
+| `tx` | 55.80 |
+| `tx-snapshot` | 53.37 |
+| `invoke-results` | 34.53 |
+| `data-history` | 12.39 |
+
+The `tx`, `tx-snapshot`, and `invoke-results` keys are ordered by height and transaction number, so non-overlapping SSTs can move between levels without a rewrite. The later `BottommostFiles` jobs zero RocksDB's internal sequence numbers once the entries are visible to every active RocksDB read snapshot. All 3,450 output SSTs for these three families had `largest_seqno=0`. For example, the first log shows `tx` job 29 rewriting one L6 SST in place, keeping all 438,728 records and changing its largest sequence number from 15,975,794 to zero. [RocksDB sequence-number optimization](https://github.com/facebook/rocksdb/blob/v11.8.1/db/compaction/compaction_iterator.cc#L1885-L1956)
+
+The run used `bottommost_file_compaction_delay=0`. RocksDB can schedule these bottommost rewrites when a snapshot no longer protects records in the file. The delay sets the minimum file age in seconds for that compaction reason. Ordinary leveled compactions can still run. RocksDB JNI 11.8.1 accepted `bottommost_file_compaction_delay=86400` through `ColumnFamilyOptions.getColumnFamilyOptionsFromProps` and persisted it in the test database's `OPTIONS` file. [RocksDB option documentation](https://raw.githubusercontent.com/facebook/rocksdb/v11.8.1/include/rocksdb/advanced_options.h#L1252-L1262)
+
+Set `waves.db.rocksdb.bottommost-file-compaction-delay` by column family in the config used for both import and node startup. Values are seconds, and omitted families use zero. To suppress `BottommostFiles` for the practical lifetime of the database, use the maximum of 4294967295 seconds (about 136 years) for the three append-heavy families. The delay leaves ordinary leveled compaction available for overlapping ranges and rollback deletes. [RocksDB compaction eligibility check](https://github.com/facebook/rocksdb/blob/v11.8.1/db/version_set.cc#L4379-L4454)
+
+```hocon
+waves.db.rocksdb.bottommost-file-compaction-delay {
+  tx = 4294967295
+  tx-snapshot = 4294967295
+  invoke-results = 4294967295
+}
+```
+
+### Proposed tests
+
+1. Set `bottommost_file_compaction_delay=86400` on `tx`, `tx-snapshot`, and `invoke-results`. Test adding `data-history` separately. If the delay moved all 156.09 GiB outside the import window, the historical run would have landed around 2.25× WAL-inclusive write amplification during import. This is an upper bound on the reduction during import. Continue measuring through the delay and subsequent compaction to see how much I/O was deferred and how much was saved.
+2. On `default`, try `min_write_buffer_number_to_merge=2` and `max_write_buffer_number=4`, retaining 128 MiB per memtable. That family wrote 258.4 GiB in ordinary compactions. Merging memtables before flush lets repeated writes to a key collapse and can reduce the number of L0 files. Check SST bytes, memtable memory and stalls before trying the same settings on `api`. [RocksDB memtable options](https://github.com/facebook/rocksdb/wiki/Basic-Operations)
+
+Use equivalent copies of a mature mainnet database and import the same block range for the baseline and each variant. Keep WAL enabled and verify the same final key/value digest and entry count per column family. Compare elapsed time, logical and WAL bytes, flush and compaction bytes by column family and reason, write stalls and pending compaction bytes. Capture measurements at the end of import and after background compaction settles.
+
 ## Data history keyed by height
 
 Writing a data entry used to touch three keys: `Data | addressId | key` (height, previous height, entry), `DataHistory | addressId | key | height` (previous height, entry) and `ChangedDataKeys | addressId | height`, the list of keys an address changed at that height, which rollback and cleanup read to find the changed keys. On testnet `ChangedDataKeys` is 5.4M rows and 8.5 GB raw, more value bytes than `DataHistory` itself, because each row repeats the full key names. History is now keyed `DataHistory | height | addressId | key`, so the nodes of one height are the keys changed at it: rollback of h iterates the prefix `DataHistory | h` and restores each key from the node at its `prevHeight`, cleanup iterates the height range and deletes the node each entry replaced, and `ChangedDataKeys` is no longer written. The key needs no length prefix: the data key is the only variable-length field and comes last, and nothing seeks on a prefix that ends in it. `Data` keeps only its own height, which is the `prevHeight` of the next write; the previous height lives in the history node only. A database written with one layout cannot be read with the other.
