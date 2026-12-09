@@ -256,6 +256,7 @@ object RDB extends StrictLogging {
       .setMaxSubcompactions(2) // Write stalls expected without this option. Can lead to max_background_jobs * max_subcompactions background threads
       .setMaxManifestFileSize(200 << 20)
       .setAllowMmapReads(settings.rocksdb.allowMmapReads)
+      .setAllowConcurrentMemtableWrite(false)
 
     if (settings.rocksdb.enableStatistics) {
       val statistics = new Statistics()

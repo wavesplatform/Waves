@@ -14,5 +14,5 @@ case class AccountScriptInfo(
 }
 
 object AccountScriptInfo {
-  private[AccountScriptInfo] val memMeter = MemoryMeter.builder().build()  
+  private[AccountScriptInfo] val memMeter = MemoryMeter.builder().build()
 }

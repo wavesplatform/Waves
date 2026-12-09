@@ -61,7 +61,6 @@ class ScopeEvaluatorTest extends PropSpec {
           case Right(ScopeEvaluator.Incomplete)      => Right((None, -1))
           case Right(Left((e: ExecutionError, u)))   => Left((e.message, u))
           case Right(Right((v: EVALUATED, u: Int))) => Right((Some(v), u))
-          case Right(other)                          => fail(s"unexpected outcome $other")
         }
         expected match {
           case Left((e, u, log)) =>
