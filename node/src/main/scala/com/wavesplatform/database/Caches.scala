@@ -142,7 +142,7 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
     CacheBuilder
       .newBuilder()
       .maximumWeight(128 << 20)
-      .weigher((_: Address, asi: Option[AccountScriptInfo]) => asi.map(s => memMeter.measureDeep(s).toInt).getOrElse(0))
+      .weigher((_: Address, asi: Option[AccountScriptInfo]) => asi.fold(0)(_.memSize))
       .recordStats()
       .build(new CacheLoader[Address, Option[AccountScriptInfo]] {
         override def load(key: Address): Option[AccountScriptInfo] = loadScript(key)
