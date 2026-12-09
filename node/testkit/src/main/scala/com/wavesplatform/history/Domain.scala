@@ -564,9 +564,6 @@ case class Domain(
   }
 
   val blocksApi: CommonBlocksApi = {
-    def loadBlockMetaAt(db: RocksDB, blockchainUpdater: CompleteBlockchainUpdater)(height: Height): Option[BlockMeta] =
-      Application.loadBlockMetaAt(db, blockchainUpdater)(height)
-
     def loadBlockInfoAt(db: RDB, blockchainUpdater: CompleteBlockchainUpdater)(
         height: Height
     ): Option[(BlockMeta, Seq[(TxMeta, Transaction)])] =
@@ -575,7 +572,7 @@ case class Domain(
     CommonBlocksApi(
       settings.synchronizationSettings.maxRollback,
       blockchainUpdater,
-      loadBlockMetaAt(rdb.db, blockchainUpdater),
+      Application.loadBlockMetaAt(rdb, blockchainUpdater),
       loadBlockInfoAt(rdb, blockchainUpdater)
     )
   }

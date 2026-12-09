@@ -432,8 +432,18 @@ trait WithDomain extends WithState { suite: Suite =>
       try {
         val wrappedDb = wrapDB(rdb.db)
         assert(wrappedDb.getNativeHandle == rdb.db.getNativeHandle, "wrap function should not create new database instance")
-        domain =
-          Domain(new RDB(wrappedDb, rdb.txMetaHandle, rdb.txHandle, rdb.txSnapshotHandle, rdb.apiHandle, Seq.empty), bcu, blockchain, settings, time)
+        val wrappedRdb = new RDB(
+          wrappedDb,
+          rdb.txMetaHandle,
+          rdb.txHandle,
+          rdb.txSnapshotHandle,
+          rdb.apiHandle,
+          rdb.dataHistoryHandle,
+          rdb.invokeResultsHandle,
+          rdb.byHeightHandle,
+          Seq.empty
+        )
+        domain = Domain(wrappedRdb, bcu, blockchain, settings, time)
         val genesis = balances.map { case AddrWithBalance(address, amount) =>
           TxHelpers.genesis(address, amount)
         }

@@ -1,6 +1,6 @@
 package com.wavesplatform.lang.v1.evaluator
 
-import cats.Id
+import cats.{Id, Monad}
 import cats.syntax.either.*
 import com.wavesplatform.lang.*
 import com.wavesplatform.lang.directives.values.StdLibVersion
@@ -318,8 +318,9 @@ final class ScopeEvaluator(
         else {
           native.ev match {
             case f: Extended[Environment] =>
+              // The legacy Coeval monad memoizes flatMap and starts a nested run loop when forced.
               val coeval = Coeval
-                .defer(f.evaluate[Id](ctx.ec.environment, args, u - cost))
+                .defer(f.evaluate[Id](ctx.ec.environment, args, u - cost)(using summon[Monad[Id]], Coeval.catsSync))
                 .map { case (result, unusedComplexity) =>
                   result.map { case (evaluated, log) =>
                     log.foreach { case (logItemName, logItemValue) => ctx.log(LET(logItemName, TRUE), logItemValue) }
