@@ -257,7 +257,10 @@ final class ScopeEvaluator(
         next match {
           case call: FUNCTION_CALL =>
             val child = new CallFrame(call, f.scope)
-            f.recordArgCall(child)
+            f.fc.function match {
+              case user: FunctionHeader.User if ctx.ec.functions.contains(user) => f.recordArgCall(child)
+              case _                                                            =>
+            }
             state = EVAL
             continueCall(child, u)
           case _ => evaluate(next, f.scope, u)
@@ -504,15 +507,16 @@ object ScopeEvaluator {
   // A scope is a chain of declarations, innermost first, like EvaluatorV2's list of enclosing blocks; null is the empty scope.
   private sealed abstract class Scope(val next: Scope) {
     // The nearest LET and FUNC from here on, so that a lookup of either skips the other: dApps interleave hundreds of both.
-    val let: LetCell
+    def let: LetCell
     val func: FuncEntry
   }
 
   // A LET entered in a scope: evaluated at most once, in the scope it was declared in, like the LET node EvaluatorV2 writes its value into.
   private final class LetCell(val name: String, val expr: EXPR, next: Scope) extends Scope(next) {
-    val let: LetCell        = this
+    def let: LetCell        = this
     val func: FuncEntry     = if (next == null) null else next.func
     val hash: Int           = name.hashCode
+    val previousLet         = if (next == null) null else next.let
     var value: EVALUATED    = null
     var evaluating: Boolean = false
 
@@ -536,24 +540,28 @@ object ScopeEvaluator {
     val values: ListBuffer[EVALUATED] = ListBuffer.empty
 
     // The calls among the arguments, by position, once they are being evaluated.
-    private var argCalls: Array[CallFrame] = null
+    private var argCalls: List[(Int, CallFrame)] = Nil
 
-    def recordArgCall(child: CallFrame): Unit = {
-      if (argCalls == null) argCalls = new Array[CallFrame](fc.args.length)
-      argCalls(values.length) = child
-    }
+    def recordArgCall(child: CallFrame): Unit = argCalls = (values.size, child) :: argCalls
 
     // The arguments as EvaluatorV2 passed them to a context function: the original expressions, except that it had written the evaluated
     // arguments into every call among them (`value` builds its error message from those).
     def startArgs: List[EXPR] =
-      if (argCalls == null) fc.args
-      else
-        fc.args.zipWithIndex.map { case (arg, i) =>
-          argCalls(i) match {
-            case null  => arg
-            case child => FUNCTION_CALL(child.fc.function, child.values.toList)
+      if (argCalls.isEmpty) fc.args
+      else {
+        var calls = argCalls.reverse
+        var index = 0
+        fc.args.map { arg =>
+          val result = calls match {
+            case (position, child) :: rest if position == index =>
+              calls = rest
+              FUNCTION_CALL(child.fc.function, child.values.toList)
+            case _ => arg
           }
+          index += 1
+          result
         }
+      }
   }
   private final class LetFrame(val cell: LetCell)                                extends Frame
   private final class IfFrame(val ifExpr: IF, val scope: Scope)                  extends Frame
@@ -588,7 +596,7 @@ object ScopeEvaluator {
 
   private def findLet(key: String, hash: Int, scope: Scope): LetCell = {
     var cell = if (scope == null) null else scope.let
-    while (cell != null && !(cell.hash == hash && cell.name.equals(key))) cell = if (cell.next == null) null else cell.next.let
+    while (cell != null && !(cell.hash == hash && cell.name.equals(key))) cell = cell.previousLet
     cell
   }
 
