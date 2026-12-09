@@ -21,8 +21,8 @@ case class CTX[C[_[_]]](
     @(JSExport @field) vars: Map[String, (FINAL, ContextfulVal[C])],
     @(JSExport @field) functions: Array[BaseFunction[C]]
 ) {
-  lazy val typeDefs                                          = types.view.map(t => t.name -> t).toMap
-  lazy val functionMap: Map[FunctionHeader, BaseFunction[C]] = new RuntimeFunctionMap(functions.view.map(f => f.header -> f).toMap)
+  lazy val typeDefs                           = types.view.map(t => t.name -> t).toMap
+  lazy val functionMap: RuntimeFunctionMap[C] = RuntimeFunctionMap.from(functions.iterator)
 
   def evaluationContext[F[_]: Monad](env: C[F]): EvaluationContext[C, F] = {
 

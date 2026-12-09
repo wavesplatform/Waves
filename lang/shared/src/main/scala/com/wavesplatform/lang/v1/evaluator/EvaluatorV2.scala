@@ -58,8 +58,8 @@ class EvaluatorV2(
 
   // One evaluation: the continuations of the evaluated subexpressions are frames on an explicit stack, see docs/notes/ride-evaluator.md.
   private final class Run(start: EXPR, root: Slot) {
-    private val nativeFunctions = ctx.ec.nativeFunctions
-    private val frames          = new java.util.ArrayDeque[Frame]()
+    private val functions = ctx.ec.functions
+    private val frames    = new java.util.ArrayDeque[Frame]()
 
     // The next expression to evaluate; null when the last step finished with `unused` or `error`.
     private var expr: EXPR              = null
@@ -234,16 +234,16 @@ class EvaluatorV2(
       if (newMode) frames.push(NewModeFrame(f.fc, l))
       f.fc.function match {
         case native: FunctionHeader.Native => evaluateNativeFunction(native, f.fc, f.slot, l)
-        case FunctionHeader.User(_, name) =>
-          findCallee(f, l, name) match {
+        case user: FunctionHeader.User =>
+          findCallee(f, l, user) match {
             case Some((func, precalculatedLimit, scope)) => callUserFunction(f, l, func, precalculatedLimit, scope)
-            case None                                    => evaluateConstructor(f.fc, f.slot, l, name)
+            case None                                    => evaluateConstructor(f.fc, f.slot, l, user.name)
           }
       }
     }
 
     private def evaluateNativeFunction(header: FunctionHeader.Native, fc: FUNCTION_CALL, s: Slot, l: Int): Unit = {
-      val native = nativeFunctions.native(header.name)
+      val native = functions.native(header.name)
       if (native == null) fail(s"function '$header' not found", l)
       else {
         val cost = native.costByLibVersion(stdLibVersion).toInt
@@ -278,10 +278,9 @@ class EvaluatorV2(
       }
 
     // A function of the context, or one declared in the enclosing blocks, with its precalculated limit and the blocks it sees.
-    private def findCallee(f: CallFrame, l: Int, name: String): Option[(FUNC, Option[Int], List[BLOCK_DEF])] =
-      ctx.ec.functions
-        .get(f.fc.function)
-        .map(_.asInstanceOf[UserFunction[Environment]])
+    private def findCallee(f: CallFrame, l: Int, header: FunctionHeader.User): Option[(FUNC, Option[Int], List[BLOCK_DEF])] =
+      functions
+        .user(header)
         .map { uf =>
           val func = FUNC(uf.name, uf.argList, uf.ev[Id](ctx.ec.environment, f.startArgs))
           val precalculatedLimit =
@@ -289,7 +288,7 @@ class EvaluatorV2(
             else None
           (func, precalculatedLimit, f.blocks)
         }
-        .orElse(findUserFunction(name, f.blocks).map { case (func, scope) => (func, None, scope) })
+        .orElse(findUserFunction(header.name, f.blocks).map { case (func, scope) => (func, None, scope) })
 
     // Replaces the call with a copy of the function body wrapped in blocks with the arguments, and evaluates it.
     private def callUserFunction(f: CallFrame, l: Int, func: FUNC, precalculatedLimit: Option[Int], functionScopeBlocks: List[BLOCK_DEF]): Unit = {

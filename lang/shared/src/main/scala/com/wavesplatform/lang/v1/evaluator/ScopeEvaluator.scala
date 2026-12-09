@@ -50,9 +50,9 @@ final class ScopeEvaluator(
   }
 
   private final class Run(start: EXPR) {
-    private val nativeFunctions = ctx.ec.nativeFunctions
-    private var frames          = new Array[Frame](64)
-    private var depth           = 0
+    private val functions = ctx.ec.functions
+    private var frames    = new Array[Frame](64)
+    private var depth     = 0
 
     // EVAL: evaluate `expr` in `scope` with `budget`; RETURN: hand `value` and `budget` to the top frame; ERROR: unwind with `error`.
     private var state: Int            = EVAL
@@ -258,8 +258,8 @@ final class ScopeEvaluator(
           case call: FUNCTION_CALL =>
             val child = new CallFrame(call, f.scope)
             f.fc.function match {
-              case user: FunctionHeader.User if ctx.ec.functions.contains(user) => f.recordArgCall(child)
-              case _                                                            =>
+              case user: FunctionHeader.User if functions.containsUser(user) => f.recordArgCall(child)
+              case _                                                         =>
             }
             state = EVAL
             continueCall(child, u)
@@ -276,10 +276,9 @@ final class ScopeEvaluator(
       if (newMode) push(new NewModeFrame(f.fc.function, u))
       f.fc.function match {
         case native: FunctionHeader.Native => evaluateNativeFunction(native, args, u)
-        case FunctionHeader.User(_, name) =>
-          ctx.ec.functions.get(f.fc.function) match {
-            case Some(function) =>
-              val uf   = function.asInstanceOf[UserFunction[Environment]]
+        case user: FunctionHeader.User =>
+          functions.user(user) match {
+            case Some(uf) =>
               val body = uf.ev[Id](ctx.ec.environment, f.startArgs)
               if (newMode) {
                 val precalculated = u - uf.costByLibVersion(stdLibVersion).toInt
@@ -287,8 +286,8 @@ final class ScopeEvaluator(
                 evaluate(body, bindArgs(uf.argList, args, f.scope), precalculated)
               } else evaluate(body, bindArgs(uf.argList, args, f.scope), u)
             case None =>
-              findUserFunction(name, f.scope) match {
-                case null => evaluateConstructor(args, u, name)
+              findUserFunction(user.name, f.scope) match {
+                case null => evaluateConstructor(args, u, user.name)
                 case entry =>
                   val bodyScope = if (correctFunctionCallScope) entry.next else f.scope
                   evaluate(entry.declaration.body, bindArgs(entry.declaration.args, args, bodyScope), u)
@@ -313,7 +312,7 @@ final class ScopeEvaluator(
     }
 
     private def evaluateNativeFunction(header: FunctionHeader.Native, args: List[EVALUATED], u: Int): Unit = {
-      val native = nativeFunctions.native(header.name)
+      val native = functions.native(header.name)
       if (native == null) fail(s"function '$header' not found", u)
       else {
         val cost = native.costByLibVersion(stdLibVersion).toInt

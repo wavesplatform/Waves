@@ -8,8 +8,9 @@ import com.wavesplatform.lang.utils.lazyContexts
 import com.wavesplatform.lang.v1.FunctionHeader
 import com.wavesplatform.lang.v1.compiler.ExpressionCompiler
 import com.wavesplatform.lang.v1.compiler.Terms.*
+import com.wavesplatform.lang.v1.compiler.Types.LONG
 import com.wavesplatform.lang.v1.evaluator.ContractEvaluator.LogExtraInfo
-import com.wavesplatform.lang.v1.evaluator.ctx.{EnabledLogEvaluationContext, EvaluationContext}
+import com.wavesplatform.lang.v1.evaluator.ctx.{EnabledLogEvaluationContext, EvaluationContext, NativeFunction, RuntimeFunctionMap, UserFunction}
 import com.wavesplatform.lang.v1.parser.Parser
 import com.wavesplatform.lang.v1.traits.Environment
 import com.wavesplatform.lang.{Common, CommonError, ExecutionError}
@@ -81,12 +82,12 @@ class ScopeEvaluatorTest extends PropSpec {
   property("native lookup uses the context's functions and shares its index across environments") {
     val ec    = ctx.evaluationContext(environment)
     val other = ctx.evaluationContext(Common.emptyBlockchainEnvironment())
-    other.nativeFunctions should be theSameInstanceAs ec.nativeFunctions
-    ec.copy(environment = other.environment).nativeFunctions should be theSameInstanceAs ec.nativeFunctions
+    other.functions should be theSameInstanceAs ec.functions
+    ec.copy(environment = other.environment).functions should be theSameInstanceAs ec.functions
 
-    ec.functions.foreach {
-      case (FunctionHeader.Native(id), f) => ec.nativeFunctions.native(id) should be theSameInstanceAs f
-      case _                              =>
+    ctx.functions.foreach {
+      case f: NativeFunction[Environment] => ec.functions.native(f.header.name) should be theSameInstanceAs f
+      case f: UserFunction[Environment]   => ec.functions.user(f.header).get should be theSameInstanceAs f
     }
 
     val missing = Seq(Short.MinValue, 4.toShort, Short.MaxValue)
@@ -98,6 +99,30 @@ class ScopeEvaluatorTest extends PropSpec {
       evaluateV2(expr, 10, true, true, ec).left.map { case (e, u, _) => (e, u) } shouldBe Left((expected, 10))
       evaluateScope(expr, 10, true, true, ec)._1 shouldBe Right(Left((expected, 10)))
     }
+  }
+
+  property("merging contexts replaces matching functions within each header kind") {
+    val id          = (-7).toShort
+    val oldNative   = NativeFunction[Environment]("old", 1L, id, LONG)(_ => Right(CONST_LONG(1)))
+    val newNative   = NativeFunction[Environment]("new", 1L, id, LONG)(_ => Right(CONST_LONG(2)))
+    val otherNative = NativeFunction[Environment]("other", 1L, Short.MaxValue, LONG)(_ => Right(CONST_LONG(3)))
+    val oldUser     = UserFunction[Environment](id.toString, 1L, LONG)(CONST_LONG(4))
+    val newUser     = UserFunction[Environment](id.toString, 1L, LONG)(CONST_LONG(5))
+    val left        = RuntimeFunctionMap.from(Seq(oldNative, oldUser))
+    val right       = RuntimeFunctionMap.from(Seq(newNative, otherNative, newUser))
+    val merged      = left ++ right
+
+    merged.size shouldBe 3
+    merged.native(id) should be theSameInstanceAs newNative
+    merged.native(Short.MaxValue) should be theSameInstanceAs otherNative
+    merged.user(newUser.header).get should be theSameInstanceAs newUser
+    left.native(id) should be theSameInstanceAs oldNative
+    left.user(oldUser.header).get should be theSameInstanceAs oldUser
+    val local = left.withUser(newUser)
+    local.native(id) should be theSameInstanceAs oldNative
+    (left ++ local).user(newUser.header).get should be theSameInstanceAs newUser
+    intercept[IllegalArgumentException](newNative.copy(signature = newUser.signature))
+    intercept[IllegalArgumentException](newUser.copy(signature = newNative.signature))
   }
 
   property("lets referenced several times and nested") {

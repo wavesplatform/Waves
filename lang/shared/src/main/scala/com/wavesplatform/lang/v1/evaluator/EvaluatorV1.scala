@@ -44,13 +44,9 @@ class EvaluatorV1[F[_]: Monad, C[_[_]]](implicit ev: Monad[EvalF[F]], ev2: Monad
     } yield result
 
   private def evalFuncBlock(func: FUNC, inner: EXPR): EvalM[F, C, (EvaluationContext[C, F], EVALUATED)] = {
-    val funcHeader = FunctionHeader.User(func.name)
-    val function = UserFunction(func.name, 0, NOTHING, func.args.map(n => (n, NOTHING))*)(func.body)
-      .asInstanceOf[UserFunction[C]]
+    val function = UserFunction[C](func.name, 0, NOTHING, func.args.map(n => (n, NOTHING))*)(func.body)
     local {
-      modify[F, EnabledLogEvaluationContext[C, F], ExecutionError](ctx =>
-        ctx.copy(ec = ctx.ec.copy(functions = ctx.ec.functions.updated(funcHeader, function)))
-      )
+      modify[F, EnabledLogEvaluationContext[C, F], ExecutionError](ctx => ctx.copy(ec = ctx.ec.copy(functions = ctx.ec.functions.withUser(function))))
         .flatMap(_ => evalExprWithCtx(inner))
     }
   }

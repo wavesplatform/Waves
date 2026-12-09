@@ -41,6 +41,8 @@ Extended functions in ScopeEvaluator use Monix's `Coeval.catsSync` so a suspende
 
 Each DApp lazily indexes its callables and keeps its declarations in an immutable array. Invocation setup walks the array backwards to wrap the call in declaration order and builds a fresh block chain for each evaluation. Callable lookup keeps the first declaration with a given name. The scope evaluator records nested argument calls only for context user functions, which consume the reconstructed arguments through `startArgs`.
 
+Each `CTX` builds a runtime registry with an array indexed by native opcode and a map keyed by user header. Completing an evaluation context for an invocation shares that registry. Adding a local user function shares the native array, and merging distinct contexts keeps the right-hand function for duplicate headers.
+
 ## `wavesBalance` computes the generating balance lazily
 
 The generating balance walks up to 1000 blocks of balance history (`RocksDBWriter.balanceSnapshots`), so `BalanceDetails.generating` is a lazy field and the `BalanceDetails` object holds its fields in `Terms.LazyLongFields`; the weight is the same as before, since every field is a `CONST_LONG`. The generating balance is computed against the blockchain current at the call, because a nested invoke replaces `currentBlockchain()` before the script reads the field. On testnet it barely helps: dApp scripts read `.generating` in about 83% of `wavesBalance` calls, so it removed 17% of the history walks on the slice and nothing measurable from a full import (3h10m32s before, 3h11m23s after).

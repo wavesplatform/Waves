@@ -63,7 +63,12 @@ case class NativeFunction[C[_[_]]](
     signature: FunctionTypeSignature,
     ev: ContextfulNativeFunction[C],
     args: Seq[String]
-) extends BaseFunction[C]
+) extends BaseFunction[C] {
+  final override val header: FunctionHeader.Native = signature.header match {
+    case header: FunctionHeader.Native => header
+    case other                         => throw new IllegalArgumentException(s"Native function '$name' has a non-native header: $other")
+  }
+}
 
 object NativeFunction {
   def withEnvironment[C[_[_]]](name: String, cost: Long, internalName: Short, resultType: TYPE, args: (String, TYPE)*)(
@@ -118,6 +123,11 @@ case class UserFunction[C[_[_]]](
     ev: ContextfulUserFunction[C],
     args: Seq[String]
 ) extends BaseFunction[C] {
+  final override val header: FunctionHeader.User = signature.header match {
+    case header: FunctionHeader.User => header
+    case other                       => throw new IllegalArgumentException(s"User function '$name' has a non-user header: $other")
+  }
+
   // The evaluator needs the names as a List on every call.
   private[lang] val argList: List[String] = args.toList
 }
