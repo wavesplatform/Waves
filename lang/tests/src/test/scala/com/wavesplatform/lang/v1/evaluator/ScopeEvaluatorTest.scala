@@ -12,7 +12,7 @@ import com.wavesplatform.lang.v1.evaluator.ContractEvaluator.LogExtraInfo
 import com.wavesplatform.lang.v1.evaluator.ctx.{EnabledLogEvaluationContext, EvaluationContext}
 import com.wavesplatform.lang.v1.parser.Parser
 import com.wavesplatform.lang.v1.traits.Environment
-import com.wavesplatform.lang.{Common, ExecutionError}
+import com.wavesplatform.lang.{Common, CommonError, ExecutionError}
 import com.wavesplatform.test.PropSpec
 
 import scala.collection.mutable.ListBuffer
@@ -77,6 +77,28 @@ class ScopeEvaluatorTest extends PropSpec {
   private def sum(a: EXPR, b: EXPR)  = FUNCTION_CALL(FunctionHeader.Native(FunctionIds.SUM_LONG), List(a, b))
   private def call(name: String)     = FUNCTION_CALL(FunctionHeader.User(name), Nil)
   private def let(name: String, value: EXPR, body: EXPR) = BLOCK(LET(name, value), body)
+
+  property("native lookup uses the context's functions and shares its index across environments") {
+    val ec    = ctx.evaluationContext(environment)
+    val other = ctx.evaluationContext(Common.emptyBlockchainEnvironment())
+    other.nativeFunctions should be theSameInstanceAs ec.nativeFunctions
+    ec.copy(environment = other.environment).nativeFunctions should be theSameInstanceAs ec.nativeFunctions
+
+    ec.functions.foreach {
+      case (FunctionHeader.Native(id), f) => ec.nativeFunctions.native(id) should be theSameInstanceAs f
+      case _                              =>
+    }
+
+    val missing = Seq(Short.MinValue, 4.toShort, Short.MaxValue)
+    missing.foreach { id =>
+      val header = FunctionHeader.Native(id)
+      ec.functions.get(header) shouldBe None
+      val expr = FUNCTION_CALL(header, Nil)
+      val expected = CommonError(s"function '$header' not found")
+      evaluateV2(expr, 10, true, true, ec).left.map { case (e, u, _) => (e, u) } shouldBe Left((expected, 10))
+      evaluateScope(expr, 10, true, true, ec)._1 shouldBe Right(Left((expected, 10)))
+    }
+  }
 
   property("lets referenced several times and nested") {
     checkAllLimits(

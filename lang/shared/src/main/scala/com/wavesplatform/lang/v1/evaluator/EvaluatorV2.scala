@@ -58,7 +58,8 @@ class EvaluatorV2(
 
   // One evaluation: the continuations of the evaluated subexpressions are frames on an explicit stack, see docs/notes/ride-evaluator.md.
   private final class Run(start: EXPR, root: Slot) {
-    private val frames = new java.util.ArrayDeque[Frame]()
+    private val nativeFunctions = ctx.ec.nativeFunctions
+    private val frames          = new java.util.ArrayDeque[Frame]()
 
     // The next expression to evaluate; null when the last step finished with `unused` or `error`.
     private var expr: EXPR              = null
@@ -232,7 +233,7 @@ class EvaluatorV2(
     private def evaluateFunction(f: CallFrame, l: Int): Unit = {
       if (newMode) frames.push(NewModeFrame(f.fc, l))
       f.fc.function match {
-        case FunctionHeader.Native(_) => evaluateNativeFunction(f.fc, f.slot, l)
+        case native: FunctionHeader.Native => evaluateNativeFunction(native, f.fc, f.slot, l)
         case FunctionHeader.User(_, name) =>
           findCallee(f, l, name) match {
             case Some((func, precalculatedLimit, scope)) => callUserFunction(f, l, func, precalculatedLimit, scope)
@@ -241,32 +242,32 @@ class EvaluatorV2(
       }
     }
 
-    private def evaluateNativeFunction(fc: FUNCTION_CALL, s: Slot, l: Int): Unit =
-      ctx.ec.functions.get(fc.function) match {
-        case None => fail(s"function '${fc.function}' not found", l)
-        case Some(function) =>
-          val cost = function.costByLibVersion(stdLibVersion).toInt
-          if (l < cost) done(l)
-          else {
-            val native = function.asInstanceOf[NativeFunction[Environment]]
-            val args   = fc.args.asInstanceOf[List[EVALUATED]]
-            native.ev match {
-              case f: Extended[Environment] =>
-                // Deferred, so that what evaluate throws fails the Coeval and is handled like what running it throws.
-                val coeval = Coeval
-                  .defer(f.evaluate[Id](ctx.ec.environment, args, l - cost))
-                  .map { case (result, unusedComplexity) =>
-                    result.map { case (evaluated, log) =>
-                      log.foreach { case (logItemName, logItemValue) => ctx.log(LET(logItemName, TRUE), logItemValue) }
-                      evaluated
-                    } -> unusedComplexity
-                  }
-                suspended = SuspendedCall(native, s, coeval)
-              case f: Simple[Environment] =>
-                completeNativeCall(s, nativeResult(native, (f.evaluate(ctx.ec.environment, args), l - cost), limit, fixedThrownError))
-            }
+    private def evaluateNativeFunction(header: FunctionHeader.Native, fc: FUNCTION_CALL, s: Slot, l: Int): Unit = {
+      val native = nativeFunctions.native(header.name)
+      if (native == null) fail(s"function '$header' not found", l)
+      else {
+        val cost = native.costByLibVersion(stdLibVersion).toInt
+        if (l < cost) done(l)
+        else {
+          val args = fc.args.asInstanceOf[List[EVALUATED]]
+          native.ev match {
+            case f: Extended[Environment] =>
+              // Deferred, so that what evaluate throws fails the Coeval and is handled like what running it throws.
+              val coeval = Coeval
+                .defer(f.evaluate[Id](ctx.ec.environment, args, l - cost))
+                .map { case (result, unusedComplexity) =>
+                  result.map { case (evaluated, log) =>
+                    log.foreach { case (logItemName, logItemValue) => ctx.log(LET(logItemName, TRUE), logItemValue) }
+                    evaluated
+                  } -> unusedComplexity
+                }
+              suspended = SuspendedCall(native, s, coeval)
+            case f: Simple[Environment] =>
+              completeNativeCall(s, nativeResult(native, (f.evaluate(ctx.ec.environment, args), l - cost), limit, fixedThrownError))
           }
+        }
       }
+    }
 
     private def completeNativeCall(s: Slot, result: Either[(ExecutionError, Int), (EVALUATED, Int)]): Unit =
       result match {

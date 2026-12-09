@@ -17,6 +17,11 @@ case class EvaluationContext[C[_[_]], F[_]](
     letDefs: Map[String, LazyVal[F]],
     functions: Map[FunctionHeader, BaseFunction[C]]
 ) {
+  private[lang] lazy val nativeFunctions: RuntimeFunctionMap[C] = functions match {
+    case indexed: RuntimeFunctionMap[C] => indexed
+    case _                              => new RuntimeFunctionMap(functions)
+  }
+
   def mapK[G[_]: Monad](f: F ~> G): EvaluationContext[C, G] =
     EvaluationContext(
       environment.asInstanceOf[C[G]],

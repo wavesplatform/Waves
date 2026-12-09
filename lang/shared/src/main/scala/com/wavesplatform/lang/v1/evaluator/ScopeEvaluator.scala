@@ -50,8 +50,9 @@ final class ScopeEvaluator(
   }
 
   private final class Run(start: EXPR) {
-    private var frames = new Array[Frame](64)
-    private var depth  = 0
+    private val nativeFunctions = ctx.ec.nativeFunctions
+    private var frames          = new Array[Frame](64)
+    private var depth           = 0
 
     // EVAL: evaluate `expr` in `scope` with `budget`; RETURN: hand `value` and `budget` to the top frame; ERROR: unwind with `error`.
     private var state: Int            = EVAL
@@ -271,7 +272,7 @@ final class ScopeEvaluator(
     private def evaluateFunction(f: CallFrame, args: List[EVALUATED], u: Int): Unit = {
       if (newMode) push(new NewModeFrame(f.fc.function, u))
       f.fc.function match {
-        case FunctionHeader.Native(_) => evaluateNativeFunction(f.fc, args, u)
+        case native: FunctionHeader.Native => evaluateNativeFunction(native, args, u)
         case FunctionHeader.User(_, name) =>
           ctx.ec.functions.get(f.fc.function) match {
             case Some(function) =>
@@ -308,42 +309,42 @@ final class ScopeEvaluator(
       s
     }
 
-    private def evaluateNativeFunction(fc: FUNCTION_CALL, args: List[EVALUATED], u: Int): Unit =
-      ctx.ec.functions.get(fc.function) match {
-        case None => fail(s"function '${fc.function}' not found", u)
-        case Some(function) =>
-          val cost = function.costByLibVersion(stdLibVersion).toInt
-          if (u < cost) incomplete()
-          else {
-            val native = function.asInstanceOf[NativeFunction[Environment]]
-            native.ev match {
-              case f: Extended[Environment] =>
-                val coeval = Coeval
-                  .defer(f.evaluate[Id](ctx.ec.environment, args, u - cost))
-                  .map { case (result, unusedComplexity) =>
-                    result.map { case (evaluated, log) =>
-                      log.foreach { case (logItemName, logItemValue) => ctx.log(LET(logItemName, TRUE), logItemValue) }
-                      evaluated
-                    } -> unusedComplexity
-                  }
-                suspended = Suspended(native, coeval)
-              case f: Simple[Environment] =>
-                // nativeResult without the tuple and closure it takes the outcome in
-                var thrown: ExecutionError = null
-                val result =
-                  try f.evaluate(ctx.ec.environment, args)
-                  catch { case NonFatal(e) => thrown = nativeException(native, e); null }
-                if (thrown != null) fail(thrown, 0)
-                else
-                  result match {
-                    case Right(v) => returnValue(v, u - cost)
-                    case Left(e) =>
-                      val (error, unused) = nativeError(native, e, u - cost, limit, fixedThrownError)
-                      fail(error, unused)
-                  }
-            }
+    private def evaluateNativeFunction(header: FunctionHeader.Native, args: List[EVALUATED], u: Int): Unit = {
+      val native = nativeFunctions.native(header.name)
+      if (native == null) fail(s"function '$header' not found", u)
+      else {
+        val cost = native.costByLibVersion(stdLibVersion).toInt
+        if (u < cost) incomplete()
+        else {
+          native.ev match {
+            case f: Extended[Environment] =>
+              val coeval = Coeval
+                .defer(f.evaluate[Id](ctx.ec.environment, args, u - cost))
+                .map { case (result, unusedComplexity) =>
+                  result.map { case (evaluated, log) =>
+                    log.foreach { case (logItemName, logItemValue) => ctx.log(LET(logItemName, TRUE), logItemValue) }
+                    evaluated
+                  } -> unusedComplexity
+                }
+              suspended = Suspended(native, coeval)
+            case f: Simple[Environment] =>
+              // nativeResult without the tuple and closure it takes the outcome in
+              var thrown: ExecutionError = null
+              val result =
+                try f.evaluate(ctx.ec.environment, args)
+                catch { case NonFatal(e) => thrown = nativeException(native, e); null }
+              if (thrown != null) fail(thrown, 0)
+              else
+                result match {
+                  case Right(v) => returnValue(v, u - cost)
+                  case Left(e) =>
+                    val (error, unused) = nativeError(native, e, u - cost, limit, fixedThrownError)
+                    fail(error, unused)
+                }
           }
+        }
       }
+    }
 
     private def completeNative(result: Either[(ExecutionError, Int), (EVALUATED, Int)]): Unit =
       result match {
