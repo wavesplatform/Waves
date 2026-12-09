@@ -134,7 +134,7 @@ object Dependencies {
   )
 
   // Check https://github.com/facebook/rocksdb/issues/13893 before bumping
-  private val rocksdb = "org.rocksdb" % "rocksdbjni" % "11.8.1"
+  private val rocksdb = "org.rocksdb" % "rocksdbjni" % "11.14.0"
   // Linux-only natives of the above; the docker image ships this jar instead (see stageForDocker).
   val rocksdbForLinux: ModuleID = rocksdb.classifier("linux64")
 
