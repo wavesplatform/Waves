@@ -222,7 +222,7 @@ object Importer extends ScorexLogging {
       import scala.concurrent.duration.*
       val millis = (System.nanoTime() - start).nanos.toMillis
       log.info(
-        s"Imported $counter block(s) from $startHeight to ${startHeight + counter} in ${time.Duration.ofMillis(millis)}"
+        s"${Version.VersionString} Imported $counter block(s) from $startHeight to ${startHeight + counter} in ${time.Duration.ofMillis(millis)}"
       )
     }
 
@@ -398,7 +398,7 @@ object Importer extends ScorexLogging {
   def main(args: Array[String]): Unit = {
     val importOptions = parseOptions(args)
     val settings      = loadSettings(importOptions.configFile)
-    log.info(s"Importer ${Version.VersionString}")
+    log.info(s"Importer ${Version.VersionString}, always-update-data-cache = ${settings.dbSettings.alwaysUpdateDataCache}")
     log.info(s"RIDE evaluator: ${ScopeEvaluator.mode}")
     // A mismatch thrown inside an invoke can end up as a failed transaction, and the import would go on with a different state.
     if (ScopeEvaluator.mode == ScopeEvaluator.Mode.Check) ScopeEvaluator.onMismatch = { message =>

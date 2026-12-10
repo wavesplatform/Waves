@@ -13,7 +13,8 @@ case class DBSettings(
     maxRollbackDepth: Int,
     cleanupInterval: Option[Int] = None,
     txBloomFilterSize: Int,
-    rocksdb: RocksDBSettings
+    rocksdb: RocksDBSettings,
+    alwaysUpdateDataCache: Boolean = true
 )
 
 object DBSettings {

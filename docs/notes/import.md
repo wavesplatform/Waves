@@ -37,7 +37,7 @@ A full testnet import with all the changes, on an Apple silicon Mac with `rocksd
 
 ## RocksDB write amplification on mainnet
 
-The December 2026 mainnet import on `scope-and-cfs-only` wrote 689.43 GiB of SSTs across seven RocksDB sessions on the same database. Compactions wrote 477.63 GiB, regular flushes 210.54 GiB, and startup and recovery 1.27 GiB. Logical writes and WAL writes were each estimated at about 427 GiB. Write amplification was about **2.61× including WAL** (`(SST bytes + WAL bytes) / logical bytes`) and **1.61× for SSTs alone**.
+The earlier December 2026 mainnet import on `scope-and-cfs-only` with zero compaction delay wrote 689.43 GiB of SSTs across seven RocksDB sessions on the same database. Compactions wrote 477.63 GiB, regular flushes 210.54 GiB, and startup and recovery 1.27 GiB. Logical writes and WAL writes were each estimated at about 427 GiB. Write amplification was about **2.61× including WAL** (`(SST bytes + WAL bytes) / logical bytes`) and **1.61× for SSTs alone**.
 
 Match `compaction_started` and `compaction_finished` by job within each `LOG` or `LOG.old.*` file to attribute output bytes to a column family and a compaction reason. Sum successful `table_file_creation` events for SST bytes, including flush and recovery output. The mainnet run had RocksDB statistics disabled, so the logical and WAL totals are estimates from the periodic log dumps and retained WAL and flush data. For the next test, enable statistics and capture the logical and WAL byte counter deltas at the start and end of each session.
 
@@ -64,12 +64,55 @@ waves.db.rocksdb.bottommost-file-compaction-delay {
 }
 ```
 
-### Proposed tests
+### Dec 9–10 results
 
-1. Set `bottommost_file_compaction_delay=86400` on `tx`, `tx-snapshot`, and `invoke-results`. Test adding `data-history` separately. If the delay moved all 156.09 GiB outside the import window, the historical run would have landed around 2.25× WAL-inclusive write amplification during import. This is an upper bound on the reduction during import. Continue measuring through the delay and subsequent compaction to see how much I/O was deferred and how much was saved.
-2. On `default`, try `min_write_buffer_number_to_merge=2` and `max_write_buffer_number=4`, retaining 128 MiB per memtable. That family wrote 258.4 GiB in ordinary compactions. Merging memtables before flush lets repeated writes to a key collapse and can reduce the number of L0 files. Check SST bytes, memtable memory and stalls before trying the same settings on `api`. [RocksDB memtable options](https://github.com/facebook/rocksdb/wiki/Basic-Operations)
+The full import on `bc31e510b9` ran in three sessions on one database. The RocksDB logs are `LOG.old.1796877515240542`, `LOG.old.1796878289582642`, and `LOG` under `../waves-mainnet-data/data/` relative to the main Waves checkout. The retained `OPTIONS` files confirm a delay of 86,400 seconds on `tx`, `tx-snapshot`, and `invoke-results`. All three sessions recorded zero `BottommostFiles` jobs, and the three families continued moving SSTs between levels without rewriting them. `data-history` had a delay of zero and also recorded zero jobs for that reason. The import was shorter than the delay, so the logs show the reduction during import. The amount of I/O that runs later is unknown.
 
-Use equivalent copies of a mature mainnet database and import the same block range for the baseline and each variant. Keep WAL enabled and verify the same final key/value digest and entry count per column family. Compare elapsed time, logical and WAL bytes, flush and compaction bytes by column family and reason, write stalls and pending compaction bytes. Capture measurements at the end of import and after background compaction settles.
+| Metric | Earlier December import, zero delay | Dec 9–10, all three sessions |
+| --- | ---: | ---: |
+| Total SST writes | 689.43 GiB | 446.52 GiB |
+| Regular flush output | 210.54 GiB | 210.24 GiB |
+| Compaction output | 477.63 GiB | 235.94 GiB |
+| `BottommostFiles` output | 162.52 GiB | 0 GiB |
+| `default` ordinary compaction output | 258.40 GiB | 185.55 GiB |
+| Estimated write amplification, SST only | 1.61× | 1.05× |
+| Estimated write amplification, including WAL | 2.61× | 2.05× |
+
+SST writes fell 35% and compaction output fell 51%. `default` used two memtables per flush and a maximum of four 128 MiB memtables. There were 450 two-memtable flushes, and ordinary compaction output for that family fell 28%. The build also enabled in-place updates and disabled concurrent memtable writes, so the effect of merging alone is unknown. RocksDB reported no write stalls in the periodic counters, and the logs contain no write-stop or write-delay messages. Detailed RocksDB statistics were disabled. The periodic WAL counters account for 422.69 GiB before the unlogged session tails, giving an estimated total of about 427 GiB.
+
+To measure the individual settings, use the same block range and equivalent copies of the database. Vary the delay and `default` memtable settings independently. Test adding `data-history` to the delay separately. Keep WAL enabled and verify the final key/value digest and entry count per column family. Capture logical and WAL byte deltas, flush and compaction output by family and reason, write stalls, and pending compaction bytes. Measure at the end of import and after the delay expires and background compaction settles. [RocksDB memtable options](https://github.com/facebook/rocksdb/wiki/Basic-Operations)
+
+## Mainnet import progress, Nov 25 vs. Dec 9–10
+
+All seven Nov 25 sessions reported `1.6.6-12-g55b96a6a48` (`configurable updateIfPresent`, on `perf/scope-dedicated-cfs`). All three sessions of the final Dec 9–10 import reported `1.6.6-19-gbc31e510b9` on `only-scope-and-cfs` (worktree `scope-and-cfs-only`). Both imports reached height 5,487,700, with 5,487,699 persisted. The source logs are `waves.2026-11-25.0.log.gz`, `waves.2026-12-09.0.log.gz`, and `waves.log` under `../waves-mainnet-data/logs/`. The Dec 9 archive contains earlier builds before the final run that started at 17:19:49.
+
+The builds share `e08f0c5182` (`Separate CFs`), including the original Scope evaluator and dedicated column-family layout. November adds one commit that exposes `waves.db.max-data-cache-size` and `waves.db.update-if-present`. The defaults in both builds give a 1M-entry account-data cache and update only existing cache entries. The importer logs leave any November cache overrides unknown. The December branch has eight commits after the split. Its first, `c10bd83f62` (`Use Dalek`), changes `curve25519-java` from 0.6.6 to 0.7.0-SNAPSHOT. The seven later commits cache script weights, reduce evaluator work on function lookup, arguments and declarations, change the Monix path for nested invokes, and tune RocksDB. The RocksDB main cache default rose from 512 MiB to 2 GiB and the `tx-meta` cache became 32 MiB. The saved November RocksDB logs ending at 5,187,000 and 5,300,000 show effective main caches of 2 GiB and 4 GiB respectively, with detailed statistics enabled. Use the logged settings when interpreting these runs.
+
+Match `New height` timestamps for the same heights and use the `Imported ... in PT...` summaries across session boundaries to exclude restart gaps. At boundaries between 100-block checkpoints, use the printed session endpoint where available and interpolate otherwise. The table shows active importer time:
+
+| Height range | Nov 25 | Dec 9–10 |
+| --- | ---: | ---: |
+| 1–400,000 | 0:00:41 | 0:00:39 |
+| 400,000–1,400,000 | 1:00:26 | 1:06:00 |
+| 1,400,000–1,600,000 | 0:11:00 | 0:10:48 |
+| 1,600,000–2,100,000 | 1:01:22 | 1:04:07 |
+| 2,100,000–2,400,000 | 0:26:53 | 0:25:43 |
+| 2,400,000–3,882,260 | 6:01:45 | 5:25:36 |
+| 3,882,260–3,900,000 | 0:07:49 | 0:12:37 |
+| 3,900,000–4,629,003 | 2:57:58 | 5:52:31 |
+| 4,629,003–4,634,914 | 0:01:47 | 0:01:47 |
+| 4,634,914–5,000,000 | 1:39:58 | 1:25:36 |
+| 5,000,000–5,300,000 | 1:29:03 | 1:10:36 |
+| 5,300,000–5,487,700 | 0:45:49 | 0:38:22 |
+| Full import | 15:44:31 | 17:34:21 |
+
+December took the cumulative lead near 2.657M and was 29m 14s ahead at 3,882,260. November retook the lead near 3.964M and finished 1h 49m 51s ahead in active time. Including restart gaps, elapsed time from the first import file open to the final summary was 16h 34m 18s in November and 17h 46m 29s in December. From December's last restart at 4,634,914 through the end, December averaged 73.1 blocks/s against 60.5 in November. On the exact 5,261,983–5,300,000 slice, December took 9m 04s against November's 11m 26s, a 21% reduction in elapsed time.
+
+The earlier Dec 8–9 run on `c10bd83f62` already took 5h 41m 27s from 3,900,000 to 4,626,500. November took 2h 57m 15s and the final December build took 5h 51m 11s over those heights. Most of the gap predates the later RocksDB and evaluator changes. The logs establish where the pace changed and leave the cause unclear. The `c10bd83f62` run starts in `waves.2026-12-08.0.log.gz` and ends in `waves.2026-12-09.0.log.gz`. Later sessions in that archive used intermediate builds.
+
+### Replay the 3.9M slowdown
+
+Create one database checkpoint with 3,900,000 persisted using `-h 3900001`. For each timed run, restore a fresh copy, then run `55b96a6a48` and `c10bd83f62` sequentially on the same machine with the same JVM, effective RocksDB and account-data cache settings, verification flags, and profiler settings. For `55b96a6a48`, set `update-if-present = true` and set `max-data-cache-size` to ten times the common `max-cache-size` to match `c10bd83f62`. Start with 3,900,000–4,000,000 (`-h 4000000` for the logged endpoint). November took 29m 33s, `c10bd83f62` took 1h 07m 31s, and the final build took 1h 09m 43s in this window. If the gap reproduces, extend to 4,600,000. Add `bc31e510b9` from the same checkpoint to measure the later changes together. For final database digests at a named height, import one block beyond that height so it is persisted.
 
 ## Data history keyed by height
 
