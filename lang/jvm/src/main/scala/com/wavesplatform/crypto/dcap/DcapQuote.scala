@@ -1,4 +1,4 @@
-// Adapted from hearth-node-jvm 04956b2e6. See the MIT license in this directory.
+// Adapted from hearth-node-jvm 04956b2e6.
 package com.wavesplatform.crypto.dcap
 
 import cats.syntax.either.*
