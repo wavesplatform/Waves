@@ -322,7 +322,7 @@ cmd_boost() {
   mkdir -p "$STATE"
   enclave=$STATE/enclave-$period.pem
   [ -f "$enclave" ] || openssl genpkey -algorithm ed25519 -out "$enclave"
-  pub=$(openssl pkey -in "$enclave" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
+  pub=$(openssl pkey -in "$enclave" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
   quote=$STATE/quote-$period.bin
   java -cp "$HOME_DIR" SignQuote "$DEVNET/quote.bin" "$DEVNET/attestation-key.pkcs8" "$quote" \
     "$DAPP" "$RICH" "$validator" "$period" "$challenge" "$vrf" "$pub" "$DEVNET/mr-config.json"
@@ -345,7 +345,7 @@ cred_asset() {
   [ -z "$id" ] || api_get "/transactions/info/$id" | jq -r '.stateChanges.issues[0].assetId // empty'
 }
 
-to_hex() { plain_b64 | base64 -d | od -An -tx1 | tr -d ' \n'; }
+to_hex() { plain_b64 | base64 -d | od -An -v -tx1 | tr -d ' \n'; }
 
 cmd_status() {
   local script root

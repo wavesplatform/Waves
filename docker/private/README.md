@@ -20,7 +20,7 @@ If you want to keep the blockchain state, then just stop the container instead o
 The node is configured with:
 
 - faster generation of blocks (**10 sec** interval)
-- all features pre-activated, including Ride V10 (30) and Work Boost (31)
+- Ride V10 (28) and Work Boost (29) pre-activated
 - custom chain id - **R**
 - api_key `waves-private-node`
 - default miner account with all Waves tokens (you can distribute these tokens to other accounts as you wish):

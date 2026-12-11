@@ -33,11 +33,11 @@ object BlockchainFeatures {
   val FinalityImprovements            = BlockchainFeature(27, "Finality Improvements")
 
   val RideV10   = BlockchainFeature(28, "Ride V10")
-  val WorkBoost = BlockchainFeature(31, "Work Boost")
+  val WorkBoost = BlockchainFeature(29, "Work Boost")
 
   // Not exposed
-  val LeaseExpiration         = BlockchainFeature(29, "Lease Expiration")
-  val ContinuationTransaction = BlockchainFeature(30, "Continuation Transaction")
+  val LeaseExpiration         = BlockchainFeature(30, "Lease Expiration")
+  val ContinuationTransaction = BlockchainFeature(31, "Continuation Transaction")
 
   // When next fork-parameter is created, you must replace all uses of the DummyFeature with the new one.
   val Dummy = BlockchainFeature(-1, "Non Votable!")
