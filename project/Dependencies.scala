@@ -23,7 +23,7 @@ object Dependencies {
       nettyModule("codec-socks"),
       nettyModule("resolver-dns"),
       jacksonModule("core", "core"),
-      jacksonModule("core", "databind"),
+      jacksonDatabind,
       jacksonModule("datatype", "datatype-jdk8"),
       jacksonModule("datatype", "datatype-jsr310"),
       "tools.jackson.core" % "jackson-core"     % "3.3.0",
@@ -64,6 +64,8 @@ object Dependencies {
   val asyncHttpClient = "org.asynchttpclient" % "async-http-client" % "3.0.14"
   val curve25519      = "com.wavesplatform"   % "curve25519-java"   % "0.6.6"
   val nettyHandler    = nettyModule("handler")
+
+  val jacksonDatabind = jacksonModule("core", "databind")
 
   val playJson = "org.playframework" %% "play-json" % "3.0.6"
 

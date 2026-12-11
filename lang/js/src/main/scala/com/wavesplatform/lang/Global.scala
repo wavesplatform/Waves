@@ -1,8 +1,10 @@
 package com.wavesplatform.lang
 
 import cats.syntax.either.*
+import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.{Base58, Base64}
 import com.wavesplatform.lang.v1.BaseGlobal
+import com.wavesplatform.lang.v1.BaseGlobal.TdxQuoteFields
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.Rounding
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.MlDsa
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA.DigestAlgorithm
@@ -150,9 +152,55 @@ object Global extends BaseGlobal {
       publicKey: Array[Byte]
   ): Either[String, Boolean] = ???
 
+  override def ed25519Verify(
+      @scala.annotation.unused message: Array[Byte],
+      @scala.annotation.unused signature: Array[Byte],
+      @scala.annotation.unused publicKey: Array[Byte]
+  ): Either[String, Boolean] = Left("Ed25519 verification requires the JVM")
+
+  override def tdxQuoteCollateralKeys(
+      @scala.annotation.unused quote: Array[Byte],
+      @scala.annotation.unused root: Array[Byte],
+      @scala.annotation.unused rootCrl: Array[Byte],
+      @scala.annotation.unused timestamp: Long
+  ): Either[String, (Array[Byte], String, Array[Byte])] =
+    Left("TDX quote verification requires the JVM")
+
+  override def verifyTdxQuote(
+      @scala.annotation.unused quote: Array[Byte],
+      @scala.annotation.unused root: Array[Byte],
+      @scala.annotation.unused rootCrl: Array[Byte],
+      @scala.annotation.unused pckCrl: Array[Byte],
+      @scala.annotation.unused tcb: Array[Byte],
+      @scala.annotation.unused qe: Array[Byte],
+      @scala.annotation.unused timestamp: Long
+  ): Either[String, TdxQuoteFields] =
+    Left("TDX quote verification requires the JVM")
+
+  override def parseDstackMrConfig(@scala.annotation.unused doc: Array[Byte]): Either[String, (ByteStr, ByteStr)] =
+    Left("Dstack MR config parsing requires the JVM")
+
+  override def parseDcapCollateralMetadata(
+      @scala.annotation.unused kind: Long,
+      @scala.annotation.unused signedBody: Array[Byte]
+  ): Either[String, (Array[Byte], Long, Long, Long)] =
+    Left("DCAP collateral metadata parsing requires the JVM")
+
+  override def dcapIssuerRole(@scala.annotation.unused certDer: Array[Byte]): Either[String, String] =
+    Left("DCAP certificate profile validation requires the JVM")
+
+  override def validateX509Crl(
+      @scala.annotation.unused crlDer: Array[Byte],
+      @scala.annotation.unused issuerCertDer: Array[Byte],
+      @scala.annotation.unused timestamp: Long
+  ): Either[String, (BigInt, Long, Long)] =
+    Left("X.509 CRL validation requires the JVM")
+
   override def validateTDXCertChain(
-      certChain: Seq[Array[Byte]],
-      crls: Seq[Array[Byte]],
-      timestamp: Long
-  ): Either[String, Array[Byte]] = ???
+      @scala.annotation.unused certChain: Seq[Array[Byte]],
+      @scala.annotation.unused crls: Seq[Array[Byte]],
+      @scala.annotation.unused timestamp: Long,
+      offline: Boolean
+  ): Either[String, Array[Byte]] =
+    if (offline) Left("X.509 certificate chain validation requires the JVM") else ???
 }

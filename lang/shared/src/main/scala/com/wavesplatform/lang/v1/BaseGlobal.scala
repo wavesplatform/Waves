@@ -1,6 +1,7 @@
 package com.wavesplatform.lang.v1
 
 import cats.syntax.either.*
+import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.lang.ValidationError.ScriptParseError
 import com.wavesplatform.lang.contract.DApp
 import com.wavesplatform.lang.contract.meta.{FunctionSignatures, MetaMapper, ParsedMeta}
@@ -10,7 +11,7 @@ import com.wavesplatform.lang.script.ContractScript.ContractScriptImpl
 import com.wavesplatform.lang.script.v1.ExprScript
 import com.wavesplatform.lang.script.{ContractScript, Script}
 import com.wavesplatform.lang.utils
-import com.wavesplatform.lang.v1.BaseGlobal.{ArrayView, DAppInfo}
+import com.wavesplatform.lang.v1.BaseGlobal.{ArrayView, DAppInfo, TdxQuoteFields}
 import com.wavesplatform.lang.v1.compiler.CompilationError.Generic
 import com.wavesplatform.lang.v1.compiler.ScriptResultSource.CallableFunction
 import com.wavesplatform.lang.v1.compiler.Terms.EXPR
@@ -350,10 +351,38 @@ trait BaseGlobal {
       publicKey: Array[Byte]
   ): Either[String, Boolean]
 
+  def ed25519Verify(message: Array[Byte], signature: Array[Byte], publicKey: Array[Byte]): Either[String, Boolean]
+
+  def tdxQuoteCollateralKeys(
+      quote: Array[Byte],
+      root: Array[Byte],
+      rootCrl: Array[Byte],
+      timestamp: Long
+  ): Either[String, (Array[Byte], String, Array[Byte])]
+
+  def verifyTdxQuote(
+      quote: Array[Byte],
+      root: Array[Byte],
+      rootCrl: Array[Byte],
+      pckCrl: Array[Byte],
+      tcb: Array[Byte],
+      qe: Array[Byte],
+      timestamp: Long
+  ): Either[String, TdxQuoteFields]
+
+  def parseDstackMrConfig(doc: Array[Byte]): Either[String, (ByteStr, ByteStr)]
+
+  def parseDcapCollateralMetadata(kind: Long, signedBody: Array[Byte]): Either[String, (Array[Byte], Long, Long, Long)]
+
+  def dcapIssuerRole(certDer: Array[Byte]): Either[String, String]
+
+  def validateX509Crl(crlDer: Array[Byte], issuerCertDer: Array[Byte], timestamp: Long): Either[String, (BigInt, Long, Long)]
+
   def validateTDXCertChain(
       certChain: Seq[Array[Byte]],
       crls: Seq[Array[Byte]],
-      timestamp: Long
+      timestamp: Long,
+      offline: Boolean
   ): Either[String, Array[Byte]]
 
   def median[@specialized T](seq: Array[T])(implicit num: Integral[T]): T = {
@@ -401,6 +430,8 @@ trait BaseGlobal {
 }
 
 object BaseGlobal {
+
+  case class TdxQuoteFields(reportData: ByteStr, mrTd: ByteStr, rtmr0: ByteStr, rtmr1: ByteStr, rtmr2: ByteStr, mrConfigId: ByteStr)
 
   private case class ArrayView[@specialized T](arr: Array[T], from: Int, until: Int)(implicit num: Integral[T]) {
     def apply(n: Int): T =

@@ -2208,7 +2208,8 @@ class IntegrationTest extends PropSpec with Inside {
       def res(name: String) = s"base64'${Base64.encode(use(getClass.getResourceAsStream(name)).readAllBytes())}'"
       val script = s"validateCertificateChain([${res("sgx-cert.bin")}, ${res("platform-cert.bin")}], [${res("pckcrl")}], 1769499118300)"
 
-      eval[CONST_BYTESTR](script, version = V9) shouldBe Left("Certificate chain must end at the Intel SGX Root CA")
+      for (version <- Seq(V9, V10))
+        eval[CONST_BYTESTR](script, version = version) shouldBe Left("Certificate chain must end at the Intel SGX Root CA")
     }.get
   }
 

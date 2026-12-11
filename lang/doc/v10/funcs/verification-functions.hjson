@@ -1,6 +1,70 @@
 {
   funcs: [
     {
+      name: "ed25519Verify"
+      params: [ "ByteVector", "ByteVector", "ByteVector" ]
+      doc: "Verifies an Ed25519 signature using a raw public key. Messages may contain up to 8192 bytes."
+      paramsDoc: [ "The message.", "The 64-byte signature.", "The 32-byte public key." ]
+      complexity: 500
+    }
+    {
+      name: "tdxQuoteCollateralKeys"
+      params: [ "ByteVector", "ByteVector", "ByteVector", "Int" ]
+      doc: "Authenticates the TDX quote issuer against the supplied root and returns the FMSPC, PCK CA role, and issuer public key."
+      paramsDoc: [ "The TDX quote.", "The trusted DER root certificate.", "The DER root CRL.", "The validation time in milliseconds since the Unix epoch." ]
+      complexity: 1000
+    }
+    {
+      name: "verifyTdxQuote"
+      params: [ "ByteVector", "ByteVector", "ByteVector", "ByteVector", "ByteVector", "ByteVector", "Int" ]
+      doc: "Verifies a TDX quote with the supplied trust material and collateral and returns a TdxQuoteReport with fields reportData, mrTd, rtmr0, rtmr1, rtmr2, and mrConfigId."
+      paramsDoc: [
+        "The TDX quote."
+        "The trusted DER root certificate."
+        "The DER root CRL."
+        "The DER PCK CRL."
+        "The authenticated TCB Info JSON body."
+        "The authenticated QE Identity JSON body."
+        "The validation time in milliseconds since the Unix epoch."
+      ]
+      complexity: 3000
+    }
+    {
+      name: "parseDstackMrConfig"
+      params: [ "ByteVector" ]
+      doc: "Parses a dstack v3 MR config document with no init scripts and returns the hex-decoded compose hash and key provider ID."
+      paramsDoc: [ "The UTF-8 JSON document, at most 1024 bytes." ]
+      complexity: 500
+    }
+    {
+      name: "parseDcapCollateralMetadata"
+      params: [ "Int", "ByteVector" ]
+      doc: "Parses PCS collateral metadata and returns the FMSPC (empty for QE Identity), evaluation data number, issue time, and expiry."
+      paramsDoc: [ "The collateral kind (0 for TDX TCB Info, 1 for TD QE Identity).", "The JSON body covered by the PCS signature." ]
+      complexity: 500
+    }
+    {
+      name: "dcapIssuerRole"
+      params: [ "ByteVector" ]
+      doc: "Classifies a DCAP issuer certificate as pckPlatform, pckProcessor, or tcbSigning. Authenticate the certificate separately."
+      paramsDoc: [ "The DER issuer certificate." ]
+      complexity: 100
+    }
+    {
+      name: "validateCertificateChainOffline"
+      params: [ "List[ByteVector]", "List[ByteVector]", "Int" ]
+      doc: "Validates a DER P-256 certificate chain against its caller-supplied root and full CRLs, and returns the first certificate's public key."
+      paramsDoc: [ "Certificates in leaf-to-root order.", "One full DER CRL per non-root certificate, in leaf-to-root order.", "The validation time in milliseconds since the Unix epoch." ]
+      complexity: 43
+    }
+    {
+      name: "validateX509Crl"
+      params: [ "ByteVector", "ByteVector", "Int" ]
+      doc: "Validates a full, unscoped P-256 X.509 CRL and returns its CRL number, nextUpdate, and thisUpdate. Times are in milliseconds since the Unix epoch."
+      paramsDoc: [ "The DER CRL.", "The DER issuer certificate.", "The validation time in milliseconds since the Unix epoch." ]
+      complexity: 500
+    }
+    {
       name: "mlDsa44Verify"
       params: [ "ByteVector", "ByteVector", "ByteVector" ]
       doc: "Verifies a pure ML-DSA-44 signature with an empty context. Returns false for invalid signatures or incorrect key or signature lengths."

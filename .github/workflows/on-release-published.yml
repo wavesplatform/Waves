@@ -46,6 +46,7 @@ jobs:
         with:
           platforms: linux/amd64,linux/arm64
           context: ./docker/private
+          build-contexts: hearth=./node/tests/src/test/resources/hearth
           push: ${{ github.event_name == 'release' }}
           pull: true
           tags: ${{ steps.meta-private.outputs.tags }}

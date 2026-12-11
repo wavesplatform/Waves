@@ -1,12 +1,14 @@
 package com.wavesplatform.lang
 
 import cats.syntax.either.*
+import com.wavesplatform.common.state.ByteStr
 import ch.obermuhlner.math.big.BigDecimalMath
 import com.google.common.io.BaseEncoding
 import com.wavesplatform.common.merkle.Merkle
 import com.wavesplatform.common.utils.{Base58, Base64}
 import com.wavesplatform.crypto.{Blake2b256, Curve25519, Keccak256, P256Curve, Sha256}
 import com.wavesplatform.lang.v1.BaseGlobal
+import com.wavesplatform.lang.v1.BaseGlobal.TdxQuoteFields
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.Rounding
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.MlDsa
@@ -209,10 +211,52 @@ object Global extends BaseGlobal {
       publicKey: Array[Byte]
   ): Either[String, Boolean] = P256Curve.verify(message, signature, publicKey)
 
+  override def ed25519Verify(message: Array[Byte], signature: Array[Byte], publicKey: Array[Byte]): Either[String, Boolean] = {
+    import org.bouncycastle.math.ec.rfc8032.Ed25519
+    val key = Ed25519.validatePublicKeyFullExport(publicKey, 0)
+    Right(key != null && Ed25519.verify(signature, 0, key, message, 0, message.length))
+  }
+
+  override def tdxQuoteCollateralKeys(
+      quote: Array[Byte],
+      root: Array[Byte],
+      rootCrl: Array[Byte],
+      timestamp: Long
+  ): Either[String, (Array[Byte], String, Array[Byte])] =
+    com.wavesplatform.crypto.dcap.TdxQuoteVerifier.collateralKeys(quote, root, rootCrl, timestamp)
+
+  override def verifyTdxQuote(
+      quote: Array[Byte],
+      root: Array[Byte],
+      rootCrl: Array[Byte],
+      pckCrl: Array[Byte],
+      tcb: Array[Byte],
+      qe: Array[Byte],
+      timestamp: Long
+  ): Either[String, TdxQuoteFields] =
+    com.wavesplatform.crypto.dcap.TdxQuoteVerifier
+      .verify(quote, root, rootCrl, pckCrl, tcb, qe, timestamp)
+      .map(report => TdxQuoteFields(report.userReportData, report.mrTd, report.rtmr0, report.rtmr1, report.rtmr2, report.mrConfigId))
+
+  override def parseDstackMrConfig(doc: Array[Byte]): Either[String, (ByteStr, ByteStr)] =
+    com.wavesplatform.crypto.dcap.DstackMrConfig.parse(doc)
+
+  override def parseDcapCollateralMetadata(kind: Long, signedBody: Array[Byte]): Either[String, (Array[Byte], Long, Long, Long)] =
+    com.wavesplatform.crypto.DcapCollateralMetadata.parse(kind, signedBody)
+
+  override def dcapIssuerRole(certDer: Array[Byte]): Either[String, String] =
+    com.wavesplatform.crypto.dcap.DcapIssuer.role(certDer)
+
+  override def validateX509Crl(crlDer: Array[Byte], issuerCertDer: Array[Byte], timestamp: Long): Either[String, (BigInt, Long, Long)] =
+    P256Curve.validateCrl(crlDer, issuerCertDer, timestamp)
+
   override def validateTDXCertChain(
       certChain: Seq[Array[Byte]],
       crls: Seq[Array[Byte]],
-      timestamp: Long
-  ): Either[String, Array[Byte]] = P256Curve.validateCertChain(certChain, crls, timestamp)
+      timestamp: Long,
+      offline: Boolean
+  ): Either[String, Array[Byte]] =
+    if (offline) P256Curve.validateCertChainOffline(certChain, crls, timestamp)
+    else P256Curve.validateCertChain(certChain, crls, timestamp)
 
 }

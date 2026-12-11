@@ -48,6 +48,7 @@ Hard-won implementation knowledge lives in `docs/notes/`, one file per subsystem
 
 - Writing or fixing tests (node-it suites and fixtures, Docker.scala ports, load tests, node-tests helpers): read `docs/notes/testing.md` first.
 - Touching the RIDE evaluator (EvaluatorV2, EvaluationCopy) or measuring script execution speed: read `docs/notes/ride-evaluator.md` first.
+- Touching the Hearth dApp, Ride V10 DCAP primitives, TDX collateral fixtures, or the work boost (`WorkBoost`, `GeneratingBalanceProvider`): read `docs/notes/hearth-chain-contract.md` first.
 - Touching the BlockchainUpdates extension or events.StateUpdate: read `docs/notes/blockchain-updates.md` first.
 - Touching block or microblock mining (Miner.scala, MicroBlockMinerImpl), or a test that reacts to the liquid block: read `docs/notes/mining.md` first.
 - Touching BlockchainUpdaterImpl (processBlock, processMicroBlock, removeAfter, the read/write lock): read `docs/notes/blockchain-updater.md` first.
