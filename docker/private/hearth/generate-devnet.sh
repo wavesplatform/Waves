@@ -146,11 +146,20 @@ open(sys.argv[4], 'wb').write(bytes(q[:632]) + struct.pack('<I', len(signature))
 EOF
 
 cp "$src/test-attestation-key.pkcs8" "$out/attestation-key.pkcs8"
-# MRTD and RTMR0-3 at their TD report offsets; the contract approves SHA-256 of their concatenation.
-python3 - "$out/quote.bin" > "$out/measurement.hex" <<'EOF'
-import hashlib, sys
-q = open(sys.argv[1], 'rb').read()
-body = q[48:632]
-print(hashlib.sha256(body[136:184] + body[328:520]).hexdigest())
+python3 - "$out" <<'EOF'
+import hashlib, json, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+quote = (out / 'quote.bin').read_bytes()
+doc = {
+    'app_id': 'devnet', 'compose_hash': '01' * 32, 'init_script_hashes': [],
+    'instance_id': 'devnet', 'key_provider': 'kms', 'key_provider_id': '02', 'version': 3,
+}
+(out / 'mr-config.json').write_text(json.dumps(doc, separators=(',', ':')))
+policy = {
+    'os': [hashlib.sha256(quote[184:232] + quote[376:520]).hexdigest()],
+    'compose': [doc['compose_hash']],
+    'kms': [hashlib.sha256(bytes.fromhex(doc['key_provider_id'])).hexdigest()],
+}
+(out / 'policy.json').write_text(json.dumps(policy, indent=2) + '\n')
 EOF
 echo "Wrote $out"

@@ -23,6 +23,12 @@ import scala.util.Try
 
 object CryptoContext {
 
+  private val tdxQuoteReportType = CASETYPEREF(
+    "TdxQuoteReport",
+    List("reportData" -> BYTESTR, "mrTd" -> BYTESTR, "rtmr0" -> BYTESTR, "rtmr1" -> BYTESTR, "rtmr2" -> BYTESTR, "mrConfigId" -> BYTESTR),
+    hideConstructor = true
+  )
+
   val rsaTypeNames: Seq[String] = List("NoAlg", "Md5", "Sha1", "Sha224", "Sha256", "Sha384", "Sha512", "Sha3224", "Sha3256", "Sha3384", "Sha3512")
 
   private def rsaHashAlgs(v: StdLibVersion) = {
@@ -626,7 +632,7 @@ object CryptoContext {
         "verifyTdxQuote",
         3000,
         VERIFY_TDX_QUOTE,
-        TUPLE(List(BYTESTR, BYTESTR)),
+        tdxQuoteReportType,
         ("quote", BYTESTR),
         ("root", BYTESTR),
         ("rootCrl", BYTESTR),
@@ -639,11 +645,29 @@ object CryptoContext {
             CONST_BYTESTR(tcb) :: CONST_BYTESTR(qe) :: CONST_LONG(at) :: Nil =>
           for {
             _ <- Either.cond(root.size <= 4096 && rootCrl.size <= 32768 && pckCrl.size <= 32768, (), CommonError("Invalid TDX trust material size"))
-            result      <- global.verifyTdxQuote(quote.arr, root.arr, rootCrl.arr, pckCrl.arr, tcb.arr, qe.arr, at).leftMap(CommonError(_))
-            report      <- CONST_BYTESTR(ByteStr(result._1))
-            measurement <- CONST_BYTESTR(ByteStr(result._2))
-          } yield CaseObj(runtimeTupleType, Map("_1" -> report, "_2" -> measurement))
+            result <- global.verifyTdxQuote(quote.arr, root.arr, rootCrl.arr, pckCrl.arr, tcb.arr, qe.arr, at).leftMap(CommonError(_))
+            fields <- List(
+              "reportData" -> result.reportData,
+              "mrTd"       -> result.mrTd,
+              "rtmr0"      -> result.rtmr0,
+              "rtmr1"      -> result.rtmr1,
+              "rtmr2"      -> result.rtmr2,
+              "mrConfigId" -> result.mrConfigId
+            ).traverse { case (name, value) => CONST_BYTESTR(value).map(name -> _) }
+          } yield CaseObj(tdxQuoteReportType, fields.toMap)
         case xs => notImplemented[Id, EVALUATED]("verifyTdxQuote(quote, root, rootCrl, pckCrl, tcb, qe, timestamp)", xs)
+      }
+
+    val parseDstackMrConfig: BaseFunction[NoContext] =
+      NativeFunction("parseDstackMrConfig", 500, PARSE_DSTACK_MR_CONFIG, TUPLE(List(BYTESTR, BYTESTR)), ("doc", BYTESTR)) {
+        case CONST_BYTESTR(doc) :: Nil =>
+          for {
+            _       <- Either.cond(doc.size <= 1024, (), CommonError("Dstack MR config exceeds 1024 bytes"))
+            result  <- global.parseDstackMrConfig(doc.arr).leftMap(CommonError(_))
+            compose <- CONST_BYTESTR(result._1)
+            kms     <- CONST_BYTESTR(result._2)
+          } yield CaseObj(runtimeTupleType, Map("_1" -> compose, "_2" -> kms))
+        case xs => notImplemented[Id, EVALUATED]("parseDstackMrConfig(doc:ByteVector)", xs)
       }
 
     val parseDcapCollateralMetadata: BaseFunction[NoContext] =
@@ -781,9 +805,9 @@ object CryptoContext {
     val fromV9Ctx = fromV1Ctx |+| CTX[NoContext](v6Types, v4Vars, fromV9Functions)
 
     val fromV10Ctx = fromV9Ctx |+| CTX[NoContext](
-      Nil,
+      List(tdxQuoteReportType),
       Map.empty,
-      Array(validateX509Crl, dcapIssuerRole, parseDcapCollateralMetadata, tdxQuoteCollateralKeys, verifyTdxQuote, ed25519Verify)
+      Array(validateX509Crl, dcapIssuerRole, parseDcapCollateralMetadata, tdxQuoteCollateralKeys, verifyTdxQuote, ed25519Verify, parseDstackMrConfig)
     )
 
     version match {

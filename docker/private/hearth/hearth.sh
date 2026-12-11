@@ -19,13 +19,16 @@ Usage: hearth <command> [options]
 
   up    Run setup, collateral and commit with the devnet defaults: a registry that accepts the bundled synthetic quote.
 
-  setup [--root devnet|intel|FILE] [--measurement HEX] [--supply N] [--recipient ADDRESS]
+  setup [--root devnet|intel|FILE] [--policy FILE] [--supply N] [--recipient ADDRESS]
         Fund the registry account, deploy the contract (or upgrade it when the source changed) and call its one-time
-        setup: the DCAP root certificate, the approved TD measurement and the initial Cred supply.
-        --root devnet (default) trusts the bundled synthetic PKI and defaults --measurement to its quote's;
-        --root intel trusts the Intel SGX Root CA and needs --measurement (32 bytes hex).
+        setup: the DCAP root certificate, the three StartBoost allowlists and the initial Cred supply.
+        --root devnet (default) uses the bundled synthetic PKI and policy.
+        --root intel trusts the Intel SGX Root CA and requires --policy.
         --supply is in the smallest Cred unit (8 decimals, default 1000000.00000000) and goes to --recipient
         (default: the miner account).
+  policy FILE
+        Replace all three StartBoost allowlists. The JSON file has os, compose and kms arrays of 32-byte hex values.
+        OS entries hash MRTD || RTMR0 || RTMR1 || RTMR2. KMS entries hash the hex-decoded key_provider_id.
   collateral [DIR]
         Register DCAP collateral from DIR (default: the devnet kit): root-crl.der, pck-issuer.der, pck-crl.der,
         tcb-signer.der, tcb.json + tcb.sig and qe.json + qe.sig (exact signed PCS bodies, raw 64-byte r||s
@@ -39,7 +42,7 @@ Usage: hearth <command> [options]
         for the next period with the miner as operator. The validator (default: the miner) is committed first.
         The enclave's Ed25519 private key is saved under $STATE for signing settlements.
   status
-        Show the registry address, balance, script complexity, Cred asset, root and approved measurement.
+        Show the registry address, balance, script complexity, Cred asset, root and StartBoost allowlists.
 
 Environment: HEARTH_NODE ($NODE), HEARTH_API_KEY, HEARTH_CONTRACT ($CONTRACT).
 EOF
@@ -126,12 +129,33 @@ ensure_dapp_in_wallet() {
 
 data_value() { api_get "/addresses/data/$DAPP?key=$1" | jq -r '.[0].value // empty'; }
 
+policy_args() {
+  local file=$1 entries hex values
+  for entries in os compose kms; do
+    values=$(jq -r --arg key "$entries" '
+      .[$key] | if type == "array" and length <= 32 and all(.[]; type == "string" and test("^[0-9a-fA-F]{64}$"))
+               then .[] else error("Invalid policy list " + $key) end' "$file") || return
+    while IFS= read -r hex; do
+      [ -z "$hex" ] || bin_arg "$(hex_b64 "$hex")"
+    done <<< "$values" | jq -sc '{type: "list", value: .}'
+  done
+}
+
+cmd_policy() {
+  [ "$#" -eq 1 ] || die "usage: hearth policy FILE"
+  local policy
+  policy=$(policy_args "$1") || die "invalid policy file $1"
+  wait_for_node
+  ensure_dapp_in_wallet
+  invoke "$DAPP" updateBoostPolicy 900000 "$policy"
+}
+
 cmd_setup() {
-  local root=devnet measurement="" supply=$((1000000 * WAVES)) recipient=$RICH root_file
+  local root=devnet policy_file="" supply=$((1000000 * WAVES)) recipient=$RICH root_file
   while [ $# -gt 0 ]; do
     case $1 in
       --root) root=$2; shift 2 ;;
-      --measurement) measurement=${2#0x}; shift 2 ;;
+      --policy) policy_file=$2; shift 2 ;;
       --supply) supply=$2; shift 2 ;;
       --recipient) recipient=$2; shift 2 ;;
       *) die "unknown setup option $1" ;;
@@ -140,13 +164,15 @@ cmd_setup() {
   case $root in
     devnet)
       root_file=$DEVNET/root.der
-      [ -n "$measurement" ] || measurement=$(tr -d '\n' < "$DEVNET/measurement.hex")
+      policy_file=${policy_file:-$DEVNET/policy.json}
       ;;
     intel) root_file=$HOME_DIR/intel-root.der ;;
     *) root_file=$root ;;
   esac
   [ -f "$root_file" ] || die "root certificate $root_file not found"
-  [[ $measurement =~ ^[0-9a-fA-F]{64}$ ]] || die "--measurement must be 32 bytes in hex"
+  [ -f "$policy_file" ] || die "--policy must name a StartBoost policy JSON file"
+  local policy
+  policy=$(policy_args "$policy_file") || die "invalid policy file $policy_file"
   [ -f "$CONTRACT" ] || die "contract source $CONTRACT not found"
 
   wait_for_node
@@ -179,9 +205,9 @@ cmd_setup() {
   if [ -n "$(data_value pki:root)" ]; then
     log "Registry is already set up"
   else
-    log "Setting up with root $root_file, measurement $measurement, $supply Cred units to $recipient"
+    log "Setting up with root $root_file, policy $policy_file, $supply Cred units to $recipient"
     # 0.005 WAVES, 0.004 for the dApp's verifier and 1 WAVES for issuing Cred.
-    invoke "$DAPP" setup 100900000 "$(bin_arg "$(b64 "$root_file")")" "$(bin_arg "$(hex_b64 "$measurement")")" \
+    invoke "$DAPP" setup 100900000 "$(bin_arg "$(b64 "$root_file")")" "$policy" \
       "$(int_arg "$supply")" "$(str_arg "$recipient")" > /dev/null
   fi
   cmd_status
@@ -282,8 +308,6 @@ cmd_boost() {
     esac
   done
   wait_for_node
-  [ "$(data_value boost:measurement | plain_b64)" = "$(hex_b64 "$(tr -d '\n' < "$DEVNET/measurement.hex")")" ] ||
-    die "the registry does not approve the devnet measurement: boost needs hearth setup --root devnet"
   commit_next "$RICH"
   [ "$validator" = "$RICH" ] || commit_next "$validator"
 
@@ -301,14 +325,15 @@ cmd_boost() {
   pub=$(openssl pkey -in "$enclave" -pubout -outform DER | tail -c 32 | od -An -tx1 | tr -d ' \n')
   quote=$STATE/quote-$period.bin
   java -cp "$HOME_DIR" SignQuote "$DEVNET/quote.bin" "$DEVNET/attestation-key.pkcs8" "$quote" \
-    "$DAPP" "$RICH" "$validator" "$period" "$challenge" "$vrf" "$pub"
+    "$DAPP" "$RICH" "$validator" "$period" "$challenge" "$vrf" "$pub" "$DEVNET/mr-config.json"
 
   log "Registering enclave $pub for the period starting at $period (validator $validator)"
   upload hearth:quote "$quote"
   local signer_id
   signer_id=$(sha256_b64 "$DEVNET/tcb-signer.der")
   invoke "$RICH" startBoost 500000 "$(str_arg "$RICH")" "$(str_arg hearth:quote)" "$(str_arg "$validator")" \
-    "$(int_arg "$period")" "$(int_arg "$challenge")" "$(bin_arg "$signer_id")" "$(bin_arg "$signer_id")" > /dev/null
+    "$(int_arg "$period")" "$(int_arg "$challenge")" "$(bin_arg "$signer_id")" "$(bin_arg "$signer_id")" \
+    "$(bin_arg "$(b64 "$DEVNET/mr-config.json")")" > /dev/null
   rm -f "$quote"
   log "Enclave registered; its private key is $enclave"
 }
@@ -333,10 +358,12 @@ cmd_status() {
     --argjson complexity "$(jq '.complexity // 0' <<< "$script")" \
     --arg asset "$(cred_asset)" \
     --arg root "$([ -z "$root" ] || plain_b64 <<< "$root" | base64 -d | openssl x509 -inform DER -noout -subject 2> /dev/null)" \
-    --arg measurement "$(data_value boost:measurement | to_hex)" \
+    --arg os "$(data_value boost:os | to_hex)" \
+    --arg compose "$(data_value boost:compose | to_hex)" \
+    --arg kms "$(data_value boost:kms | to_hex)" \
     'def opt: if . == "" then null else . end;
      {registry: $registry, height: $height, balance: $balance, scriptComplexity: $complexity, cred: ($asset | opt),
-      root: ($root | opt), startBoostMeasurement: ($measurement | opt)}'
+      root: ($root | opt), startBoostPolicy: {os: [$os | scan(".{64}")], compose: [$compose | scan(".{64}")], kms: [$kms | scan(".{64}")]}}'
 }
 
 cmd_up() {
@@ -355,6 +382,7 @@ shift
 case $cmd in
   up) cmd_up ;;
   setup) cmd_setup "$@" ;;
+  policy) cmd_policy "$@" ;;
   collateral) cmd_collateral "$@" ;;
   commit) cmd_commit "$@" ;;
   boost) cmd_boost "$@" ;;

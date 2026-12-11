@@ -17,7 +17,7 @@
     {
       name: "verifyTdxQuote"
       params: [ "ByteVector", "ByteVector", "ByteVector", "ByteVector", "ByteVector", "ByteVector", "Int" ]
-      doc: "Verifies a TDX quote with the supplied trust material and collateral and returns the report data and measurement digest."
+      doc: "Verifies a TDX quote with the supplied trust material and collateral and returns a TdxQuoteReport with fields reportData, mrTd, rtmr0, rtmr1, rtmr2, and mrConfigId."
       paramsDoc: [
         "The TDX quote."
         "The trusted DER root certificate."
@@ -28,6 +28,13 @@
         "The validation time in milliseconds since the Unix epoch."
       ]
       complexity: 3000
+    }
+    {
+      name: "parseDstackMrConfig"
+      params: [ "ByteVector" ]
+      doc: "Parses a dstack v3 MR config document with no init scripts and returns the hex-decoded compose hash and key provider ID."
+      paramsDoc: [ "The UTF-8 JSON document, at most 1024 bytes." ]
+      complexity: 500
     }
     {
       name: "parseDcapCollateralMetadata"

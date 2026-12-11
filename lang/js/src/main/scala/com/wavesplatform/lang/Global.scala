@@ -1,8 +1,10 @@
 package com.wavesplatform.lang
 
 import cats.syntax.either.*
+import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.{Base58, Base64}
 import com.wavesplatform.lang.v1.BaseGlobal
+import com.wavesplatform.lang.v1.BaseGlobal.TdxQuoteFields
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.Rounding
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA.DigestAlgorithm
 
@@ -168,8 +170,11 @@ object Global extends BaseGlobal {
       @scala.annotation.unused tcb: Array[Byte],
       @scala.annotation.unused qe: Array[Byte],
       @scala.annotation.unused timestamp: Long
-  ): Either[String, (Array[Byte], Array[Byte])] =
+  ): Either[String, TdxQuoteFields] =
     Left("TDX quote verification requires the JVM")
+
+  override def parseDstackMrConfig(@scala.annotation.unused doc: Array[Byte]): Either[String, (ByteStr, ByteStr)] =
+    Left("Dstack MR config parsing requires the JVM")
 
   override def parseDcapCollateralMetadata(
       @scala.annotation.unused kind: Long,

@@ -57,7 +57,7 @@ private[wavesplatform] object TdxQuoteVerifier {
       tcbBody: Array[Byte],
       qeBody: Array[Byte],
       at: Long
-  ): Either[String, (Array[Byte], Array[Byte])] =
+  ): Either[String, DcapQuote.Td10ReportBody] =
     for {
       _        <- Either.raiseUnless(tcbBody.length <= 8192 && qeBody.length <= 8192)("Invalid PCS collateral size")
       evidence <- parse(quote)
@@ -87,6 +87,5 @@ private[wavesplatform] object TdxQuoteVerifier {
       report     = evidence.report
       attributes = ByteBuffer.wrap(report.tdAttributes.arr).order(ByteOrder.LITTLE_ENDIAN).getLong
       _ <- Either.raiseUnless((attributes & ~AllowedAttributes) == 0)("TD attributes are not allowed")
-      measurement = Sha256.hash(report.mrTd.arr ++ report.rtmr0.arr ++ report.rtmr1.arr ++ report.rtmr2.arr ++ report.rtmr3.arr)
-    } yield (report.userReportData.arr, measurement)
+    } yield report
 }

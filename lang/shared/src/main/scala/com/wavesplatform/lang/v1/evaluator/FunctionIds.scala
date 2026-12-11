@@ -139,7 +139,8 @@ object FunctionIds {
   val TDX_QUOTE_COLLATERAL_KEYS: Short = 907
   val VERIFY_TDX_QUOTE: Short          = 908
 
-  val ED25519_VERIFY: Short = 909
+  val ED25519_VERIFY: Short         = 909
+  val PARSE_DSTACK_MR_CONFIG: Short = 910
 
   val BLS12_GROTH16_VERIFY_LIM: Short = 2400 // Reserved n id for generated limited functions
   val BN256_GROTH16_VERIFY_LIM: Short = 2450 // Reserved n id for generated limited functions

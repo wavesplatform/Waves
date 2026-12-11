@@ -68,8 +68,8 @@ func crlUpdates(prefix: String, source: String, dataKey: String, part: Int, issu
 func requireNoPayments(payments: List[AttachedPayment]) =
   if (payments.size() != 0) then throw("This callable does not accept payments") else unit
 
-func requireSetupAuthority(caller: Address) =
-  if (caller != this) then throw("Registry setup requires the dApp account") else unit
+func requirePolicyAuthority(caller: Address) =
+  if (caller != this) then throw("Registry policy requires the dApp account") else unit
 
 # Native generation periods: consensus reads work by the same period starts.
 func periodAt(h: Int) = generationPeriod(h).valueOrErrorMessage("Generation periods are not active")
@@ -159,21 +159,61 @@ func stakeUpdate(owner: Address, delta: Int, deposit: Int) = {
   ] ++ stakeCheckpoint(key, nextPeriod(), scheduled + delta) ++ stakeCheckpoint("stake:total", nextPeriod(), scheduledTotal + delta)
 }
 
+# Three lists of 32-byte values, stored as concatenated entries.
+func packPolicy(values: List[ByteVector]) = {
+  func append(packed: ByteVector, value: ByteVector) =
+    if (value.size() != 32) then throw("StartBoost policy entries must be 32 bytes") else packed + value
+  FOLD<32>(values, base16'', append)
+}
+
+func boostPolicy(os: List[ByteVector], compose: List[ByteVector], kms: List[ByteVector]) =
+  [BinaryEntry("boost:os", packPolicy(os)), BinaryEntry("boost:compose", packPolicy(compose)), BinaryEntry("boost:kms", packPolicy(kms))]
+
+func approved(key: String, digest: ByteVector) = {
+  let packed = getBinaryValue(this, key)
+  func check(found: Boolean, index: Int) =
+    found || packed.drop(index * 32).take(32) == digest
+  FOLD<32>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+    16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31], false, check)
+}
+
+func verifyBoostConfig(mrConfigId: ByteVector, doc: ByteVector) = {
+  if (doc.size() > 1024) then throw("Dstack MR config exceeds 1024 bytes")
+  else {
+    # The v3 marker and digest are right-padded with zeroes to the 48-byte TDX field.
+    let expected = base16'03' + sha256(toBytes("dstack-mr-config-v3:") + base16'00' + doc) + base16'000000000000000000000000000000'
+    if (mrConfigId != expected) then throw("Dstack MR config does not match the quote")
+    else {
+      let (compose, kms) = parseDstackMrConfig(doc)
+      if (!approved("boost:compose", compose)) then throw("Dstack compose hash is not approved")
+      else if (!approved("boost:kms", sha256(kms))) then throw("Dstack key provider ID is not approved")
+      else unit
+    }
+  }
+}
+
 # One-time bootstrap by the dApp account. Collateral registration stays permissionless and needs the root first.
 @Callable(i)
-func setup(rootCert: ByteVector, measurement: ByteVector, initialSupply: Int, recipient: String) = {
+func setup(rootCert: ByteVector, os: List[ByteVector], compose: List[ByteVector], kms: List[ByteVector], initialSupply: Int, recipient: String) = {
   strict noPayments = requireNoPayments(i.payments)
-  strict authority = requireSetupAuthority(i.caller)
+  strict authority = requirePolicyAuthority(i.caller)
   if (isDefined(getBinary(this, "pki:root"))) then throw("Registry is already set up")
-  else if (measurement.size() != 32) then throw("Invalid StartBoost measurement")
   else if (initialSupply <= 0) then throw("Cred initial supply must be positive")
   else {
     strict rootKey = validateCertificateChain([rootCert], [], lastBlock.timestamp)
     let cred = Issue("Hearth Cred", "Hearth compute credits", initialSupply, 8, true)
     let asset = calculateAssetId(cred)
-    [BinaryEntry("pki:root", rootCert), BinaryEntry("boost:measurement", measurement), cred,
+    boostPolicy(os, compose, kms) ++ [BinaryEntry("pki:root", rootCert), cred,
       BinaryEntry("reserve:asset", asset), ScriptTransfer(addressFromStringValue(recipient), initialSupply, asset)]
   }
+}
+
+@Callable(i)
+func updateBoostPolicy(os: List[ByteVector], compose: List[ByteVector], kms: List[ByteVector]) = {
+  strict noPayments = requireNoPayments(i.payments)
+  strict authority = requirePolicyAuthority(i.caller)
+  if (!isDefined(getBinary(this, "pki:root"))) then throw("Registry is not set up")
+  else boostPolicy(os, compose, kms)
 }
 
 @Callable(i)
@@ -256,7 +296,7 @@ func registerSignedCollateral(kind: Int, source: String, dataKey: String, signer
 }
 
 @Callable(i)
-func startBoost(source: String, dataKey: String, validator: String, periodStart: Int, challengeHeight: Int, tcbSignerId: ByteVector, qeSignerId: ByteVector) = {
+func startBoost(source: String, dataKey: String, validator: String, periodStart: Int, challengeHeight: Int, tcbSignerId: ByteVector, qeSignerId: ByteVector, doc: ByteVector) = {
   strict noPayments = requireNoPayments(i.payments)
   if (tcbSignerId.size() != 32 || qeSignerId.size() != 32) then throw("Invalid PCS signer ID")
   else if (periodStart != nextPeriod()) then throw("Expected next generation period")
@@ -277,11 +317,12 @@ func startBoost(source: String, dataKey: String, validator: String, periodStart:
       let pckCrl = activeCrl("pckCrl:" + role + ":" + toBase16String(sha256(issuerPublicKey)), "PCK CRL", at)
       let tcbBody = registeredPcsBody("tcbInfo:" + toBase16String(fmspc), tcbSignerId, rootCrl, at)
       let qeBody = registeredPcsBody("qeIdentity", qeSignerId, rootCrl, at)
-      let (reportData, measurement) = verifyTdxQuote(quote, root, rootCrl, pckCrl, tcbBody, qeBody, at)
-      if (measurement != getBinaryValue(this, "boost:measurement")) then throw("TDX measurement is not approved")
-      else if (reportData.take(32) != expectedChallenge) then throw("Invalid StartBoost report challenge")
+      let verified = verifyTdxQuote(quote, root, rootCrl, pckCrl, tcbBody, qeBody, at)
+      if (!approved("boost:os", sha256(verified.mrTd + verified.rtmr0 + verified.rtmr1 + verified.rtmr2))) then throw("TDX OS measurements are not approved")
+      else if (verified.reportData.take(32) != expectedChallenge) then throw("Invalid StartBoost report challenge")
       else {
-        let enclaveKey = reportData.drop(32)
+        strict config = verifyBoostConfig(verified.mrConfigId, doc)
+        let enclaveKey = verified.reportData.drop(32)
         if (enclaveKey == base16'0000000000000000000000000000000000000000000000000000000000000000')
         then throw("Invalid enclave key")
         else {

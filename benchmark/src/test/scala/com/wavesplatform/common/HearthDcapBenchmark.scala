@@ -2,7 +2,7 @@ package com.wavesplatform.common
 
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.crypto.{DcapCollateralMetadata, P256Curve}
-import com.wavesplatform.crypto.dcap.{DcapIssuer, TdxQuoteVerifier}
+import com.wavesplatform.crypto.dcap.{DcapIssuer, DcapQuote, TdxQuoteVerifier}
 import org.openjdk.jmh.annotations.*
 
 import java.nio.file.{Files, Path}
@@ -69,6 +69,6 @@ class HearthDcapBenchmark {
     TdxQuoteVerifier.collateralKeys(quote, largeRoot, largeCrl, collateralTime).explicitGet()
 
   @Benchmark
-  def verifyTdxQuote(): (Array[Byte], Array[Byte]) =
+  def verifyTdxQuote(): DcapQuote.Td10ReportBody =
     TdxQuoteVerifier.verify(quote, largeRoot, largeCrl, pckCrl, pcsBody, qeBody, collateralTime).explicitGet()
 }

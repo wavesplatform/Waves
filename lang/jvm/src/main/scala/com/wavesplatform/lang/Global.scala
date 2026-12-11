@@ -1,12 +1,14 @@
 package com.wavesplatform.lang
 
 import cats.syntax.either.*
+import com.wavesplatform.common.state.ByteStr
 import ch.obermuhlner.math.big.BigDecimalMath
 import com.google.common.io.BaseEncoding
 import com.wavesplatform.common.merkle.Merkle
 import com.wavesplatform.common.utils.{Base58, Base64}
 import com.wavesplatform.crypto.{Blake2b256, Curve25519, Keccak256, P256Curve, Sha256}
 import com.wavesplatform.lang.v1.BaseGlobal
+import com.wavesplatform.lang.v1.BaseGlobal.TdxQuoteFields
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.Rounding
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA.DigestAlgorithm
@@ -216,8 +218,13 @@ object Global extends BaseGlobal {
       tcb: Array[Byte],
       qe: Array[Byte],
       timestamp: Long
-  ): Either[String, (Array[Byte], Array[Byte])] =
-    com.wavesplatform.crypto.dcap.TdxQuoteVerifier.verify(quote, root, rootCrl, pckCrl, tcb, qe, timestamp)
+  ): Either[String, TdxQuoteFields] =
+    com.wavesplatform.crypto.dcap.TdxQuoteVerifier
+      .verify(quote, root, rootCrl, pckCrl, tcb, qe, timestamp)
+      .map(report => TdxQuoteFields(report.userReportData, report.mrTd, report.rtmr0, report.rtmr1, report.rtmr2, report.mrConfigId))
+
+  override def parseDstackMrConfig(doc: Array[Byte]): Either[String, (ByteStr, ByteStr)] =
+    com.wavesplatform.crypto.dcap.DstackMrConfig.parse(doc)
 
   override def parseDcapCollateralMetadata(kind: Long, signedBody: Array[Byte]): Either[String, (Array[Byte], Long, Long, Long)] =
     com.wavesplatform.crypto.DcapCollateralMetadata.parse(kind, signedBody)

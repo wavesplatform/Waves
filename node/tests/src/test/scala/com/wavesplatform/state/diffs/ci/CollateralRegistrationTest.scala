@@ -4,7 +4,7 @@ import com.wavesplatform.account.{Address, KeyPair}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.crypto.{DcapCollateralMetadata, P256Curve, Sha256}
-import com.wavesplatform.crypto.dcap.{DcapIssuer, DcapQuote, TdxQuoteVerifier}
+import com.wavesplatform.crypto.dcap.{DcapIssuer, DcapQuote, DstackMrConfig, TdxQuoteVerifier}
 import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.history.Domain
@@ -85,12 +85,24 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
 
   // The copy the private node image ships; the real Intel chains below only validate against the real root.
   private val intelRoot       = hearthFixture("intel-root.der")
-  private val zeroMeasurement = ByteStr.fill(32)(0)
+  private val devnetDoc        = hearthFixture("devnet/mr-config.json")
+
+  private def policyList(values: Seq[ByteStr]) = ARR(values.map(bytes).toVector, limited = true).explicitGet()
+
+  private def osMeasurement(report: DcapQuote.Td10ReportBody): ByteStr =
+    ByteStr(Sha256.hash(report.mrTd.arr ++ report.rtmr0.arr ++ report.rtmr1.arr ++ report.rtmr2.arr))
+
+  private def configId(doc: ByteStr): Array[Byte] =
+    Array(3.toByte) ++ Sha256.hash("dstack-mr-config-v3:".getBytes(UTF_8) ++ Array(0.toByte) ++ doc.arr) ++ new Array[Byte](15)
+
+  private def updatePolicy(os: Seq[ByteStr], compose: Seq[ByteStr], kms: Seq[ByteStr], timestamp: Long, sender: KeyPair = secondSigner) =
+    invoke(secondAddress, Some("updateBoostPolicy"), Seq(policyList(os), policyList(compose), policyList(kms)),
+      invoker = sender, timestamp = timestamp)
 
   private def setup(
       root: ByteStr,
       timestamp: Long,
-      measurement: ByteStr = zeroMeasurement,
+      os: Seq[ByteStr] = Nil,
       supply: Long = 1000L,
       recipient: Address = defaultAddress,
       sender: KeyPair = secondSigner
@@ -98,15 +110,15 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
     invoke(
       secondAddress,
       Some("setup"),
-      Seq(bytes(root), bytes(measurement), CONST_LONG(supply), text(recipient.toString)),
+      Seq(bytes(root), policyList(os), policyList(Nil), policyList(Nil), CONST_LONG(supply), text(recipient.toString)),
       invoker = sender,
       fee = 1.01.waves,
       timestamp = timestamp
     )
 
   // Installs the registry and sets it up with the given trust anchor in one block.
-  private def deploy(d: Domain, timestamp: Long, root: ByteStr = intelRoot, measurement: ByteStr = zeroMeasurement, script: Script = registry): Unit =
-    d.appendAndAssertSucceed(setScript(secondSigner, script, fee = 0.05.waves, timestamp = timestamp), setup(root, timestamp, measurement))
+  private def deploy(d: Domain, timestamp: Long, root: ByteStr = intelRoot, os: Seq[ByteStr] = Nil, script: Script = registry): Unit =
+    d.appendAndAssertSucceed(setScript(secondSigner, script, fee = 0.05.waves, timestamp = timestamp), setup(root, timestamp, os))
 
   private val periodLength  = 32
   private val boostSettings = DomainPresets.settingsForRide(V10).configure(_.copy(generationPeriodLength = periodLength))
@@ -414,16 +426,17 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       )
       d.appendBlockE(rootUpdate(crl, timestamp)*) should produce("Registry is not set up")
 
-      d.appendBlockE(setup(intelRoot, timestamp, sender = defaultSigner)) should produce("Registry setup requires the dApp account")
-      d.appendBlockE(setup(intelRoot, timestamp, measurement = ByteStr.fill(31)(1))) should produce("Invalid StartBoost measurement")
+      d.appendBlockE(setup(intelRoot, timestamp, sender = defaultSigner)) should produce("Registry policy requires the dApp account")
+      d.appendBlockE(setup(intelRoot, timestamp, os = Seq(ByteStr.fill(31)(1)))) should produce("StartBoost policy entries must be 32 bytes")
       d.appendBlockE(setup(intelRoot, timestamp, supply = 0L)) should produce("Cred initial supply must be positive")
       d.appendBlockE(setup(crl, timestamp)) should produce("Offline certificate chain validation failed")
-      d.appendAndAssertSucceed(setup(intelRoot, timestamp, measurement = ByteStr.fill(32)(1)))
+      d.appendAndAssertSucceed(setup(intelRoot, timestamp, os = Seq(ByteStr.fill(32)(1))))
       d.appendBlockE(setup(intelRoot, timestamp)) should produce("Registry is already set up")
+      d.appendBlockE(updatePolicy(Nil, Nil, Nil, timestamp, defaultSigner)) should produce("Registry policy requires the dApp account")
 
       def stored(key: String) = d.blockchain.accountData(secondAddress, key).value.value
       stored("pki:root") shouldBe intelRoot
-      stored("boost:measurement") shouldBe ByteStr.fill(32)(1)
+      stored("boost:os") shouldBe ByteStr.fill(32)(1)
       d.blockchain.balance(defaultAddress, IssuedAsset(stored("reserve:asset").asInstanceOf[ByteStr])) shouldBe 1000L
       d.appendAndAssertSucceed(rootUpdate(crl, timestamp)*)
     }
@@ -678,7 +691,8 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
             CONST_LONG(period),
             CONST_LONG(challengeHeight),
             bytes(id),
-            bytes(id)
+            bytes(id),
+            bytes(devnetDoc)
           ),
           timestamp = timestamp
         )
@@ -1037,10 +1051,38 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       def verify(quoteSize: Int) =
         TdxQuoteVerifier.verify(java.util.Arrays.copyOf(quote, quoteSize), root, rootCrl, pckCrl, tcb, qe, at)
 
-      val (_, measurement) = verify(16384).explicitGet()
-      // SHA-256 of the five measurements pinned in Hearth JVM's StartBoostTransactionDiff at 04956b2e6.
-      hex(ByteStr(measurement)) shouldBe "f99cd556f18a8a17743f0a19c2bf091c160582fc2f3808adad987f501bfa9e9a"
+      val report = verify(16384).explicitGet()
+      report.mrTd shouldBe ByteStr(quote.slice(184, 232))
+      report.rtmr0 shouldBe ByteStr(quote.slice(376, 424))
+      report.rtmr1 shouldBe ByteStr(quote.slice(424, 472))
+      report.rtmr2 shouldBe ByteStr(quote.slice(472, 520))
+      report.mrConfigId shouldBe ByteStr(quote.slice(232, 280))
       verify(16385) should produce("Invalid TDX quote size")
+    }
+
+    "authenticates two dstack VMs with the same OS measurements and different MR configs" in {
+      def sample(name: String) = hearthFixture(s"dstack-v3/$name")
+      val at = Instant.parse("2026-12-11T00:00:00Z").toEpochMilli
+      val root = sample("root.der")
+      root shouldBe intelRoot
+      val rootCrl = sample("root-crl.der")
+      val signerKey = P256Curve.validateCertChainOffline(Seq(sample("tcb-signer.der").arr, root.arr), Seq(rootCrl.arr), at).explicitGet()
+      for (name <- Seq("tcb", "qe")) {
+        P256Curve.verify(sample(s"$name.json").arr, sample(s"$name.sig").arr, signerKey) shouldBe Right(true)
+      }
+      val reports = Seq("a", "b").map { vm =>
+        val report = TdxQuoteVerifier.verify(
+          sample(s"$vm.quote.bin").arr, root.arr, rootCrl.arr, sample("pck-crl.der").arr, sample("tcb.json").arr, sample("qe.json").arr, at
+        ).explicitGet()
+        val doc = sample(s"$vm.mr-config.json")
+        report.mrConfigId shouldBe ByteStr(configId(doc))
+        (osMeasurement(report), report.rtmr3, report.mrConfigId, DstackMrConfig.parse(doc.arr).explicitGet())
+      }
+      val Seq(a, b) = reports: @unchecked
+      a._1 shouldBe b._1
+      a._2 should not be b._2
+      a._3 should not be b._3
+      a._4 shouldBe b._4
     }
 
     "keeps the private node's devnet kit verifiable from 2026-12-01 to 2036-11-30" in {
@@ -1058,8 +1100,8 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
           val (_, _, issuedAt, expiry) = DcapCollateralMetadata.parse(kind, body).explicitGet()
           at should (be >= issuedAt and be <= expiry)
         }
-        val (_, measurement) = TdxQuoteVerifier.verify(kit("quote.bin"), root, rootCrl, pckCrl, kit("tcb.json"), kit("qe.json"), at).explicitGet()
-        hex(ByteStr(measurement)) shouldBe new String(kit("measurement.hex"), UTF_8).trim
+        val report = TdxQuoteVerifier.verify(kit("quote.bin"), root, rootCrl, pckCrl, kit("tcb.json"), kit("qe.json"), at).explicitGet()
+        new String(kit("policy.json"), UTF_8) should include(hex(osMeasurement(report)))
       }
     }
 
@@ -1071,7 +1113,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       val rootCrl                = artifact("root-crl.der")
       val pckCrl                 = artifact("pck-crl.der")
       val quote                  = artifact("synthetic.quote").arr.clone()
-      val (_, measurement) =
+      val verifiedReport =
         TdxQuoteVerifier.verify(quote, testRoot.arr, rootCrl.arr, pckCrl.arr, artifact("tcb.json").arr, artifact("qe.json").arr, at).explicitGet()
       val invalidSignatureQuote = quote.clone()
       invalidSignatureQuote(636) = (invalidSignatureQuote(636) ^ 1).toByte
@@ -1086,7 +1128,9 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       ) should produce(
         "Invalid TDX report signature"
       )
-      withDomain(boostSettings, time = TestTime().setTime(at)) { d =>
+      val generationPeriodLength = 64
+      val settings = boostSettings.configure(_.copy(generationPeriodLength = generationPeriodLength))
+      withDomain(settings, time = TestTime().setTime(at)) { d =>
         d.appendBlock(
           createGenesisWithStateHash(
             Seq(
@@ -1097,7 +1141,11 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
             fillStateHash = true
           )
         )
-        deploy(d, at, testRoot, ByteStr(measurement))
+        val (compose, kms) = DstackMrConfig.parse(devnetDoc.arr).explicitGet()
+        val os = Seq(ByteStr.fill(32)(1), osMeasurement(verifiedReport))
+        val kmsDigests = Seq(signerId(kms))
+        deploy(d, at, testRoot)
+        d.appendAndAssertSucceed(updatePolicy(os, Seq(compose), kmsDigests, d.lastBlock.header.timestamp))
         d.appendAndAssertSucceed(rootUpdate(rootCrl, d.lastBlock.header.timestamp)*)
         val pckIssuer = artifact("issuer.der")
         val pckId     = pckIssuerId(pckIssuer, testRoot, rootCrl, at)
@@ -1120,7 +1168,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
           .getInstance("EC")
           .generatePrivate(new PKCS8EncodedKeySpec(artifact("test-attestation-key.pkcs8").arr))
         // Re-signs the TD report with the test attestation key, so `mutate` can change any report field.
-        def prepareBoost(period: Long, key: Array[Byte] = enclaveKey, mutate: Array[Byte] => Unit = _ => ()) = {
+        def prepareBoost(period: Long, key: Array[Byte] = enclaveKey, doc: ByteStr = devnetDoc, mutate: Array[Byte] => Unit = _ => ()) = {
           d.commitForNextPeriod(defaultSigner, otherStaker)
           val challengeHeight = d.blockchain.height
           val vrf             = d.blockchain.vrf(challengeHeight).value
@@ -1129,6 +1177,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
               ByteBuffer.allocate(16).putLong(period).putLong(challengeHeight.toLong).array() ++ vrf.arr
           )
           val report = quote.clone()
+          System.arraycopy(configId(doc), 0, report, 232, 48)
           mutate(report)
           System.arraycopy(challenge, 0, report, 568, 32)
           System.arraycopy(key, 0, report, 600, 32)
@@ -1140,7 +1189,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
           challengeHeight
         }
 
-        def boost(period: Long, challengeHeight: Int, beneficiary: Address = otherStaker.toAddress, dataKey: String = "quote") = invoke(
+        def boost(period: Long, challengeHeight: Int, beneficiary: Address = otherStaker.toAddress, dataKey: String = "quote", doc: ByteStr = devnetDoc) = invoke(
           secondAddress,
           Some("startBoost"),
           Seq(
@@ -1150,32 +1199,45 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
             CONST_LONG(period),
             CONST_LONG(challengeHeight),
             bytes(signerId(cert)),
-            bytes(signerId(cert))
+            bytes(signerId(cert)),
+            bytes(doc)
           ),
           timestamp = d.lastBlock.header.timestamp
         )
 
         val period         = d.nextBlockPeriod.next.start.toInt.toLong
         val firstChallenge = prepareBoost(period)
-        d.appendBlockE(boost(period + 32L, firstChallenge)) should produce("Expected next generation period")
+        d.appendBlockE(boost(period + generationPeriodLength, firstChallenge)) should produce("Expected next generation period")
         d.appendBlockE(boost(period, firstChallenge, signer(4).toAddress)) should produce("Validator has not committed for the next period")
         d.appendBlockE(boost(period, 0)) should produce("Stale StartBoost challenge")
         d.appendBlockE(boost(period, firstChallenge, dataKey = "missing")) should produce("TDX quote data is required")
         d.appendAndAssertFailed(boost(period, firstChallenge - 1), "Invalid StartBoost report challenge")
 
-        // TD report offsets: TEE_TCB_SVN at 48, TD attributes at 168, RTMR3 at 520.
+        // TD report offsets: TEE_TCB_SVN at 48, TD attributes at 168, RTMR2 at 472, RTMR3 at 520.
         d.appendAndAssertFailed(boost(period, prepareBoost(period, key = new Array[Byte](32))), "Invalid enclave key")
         d.appendAndAssertFailed(boost(period, prepareBoost(period, mutate = _(48) = 0x06)), "TDX TCB status is OutOfDate")
         d.appendAndAssertFailed(boost(period, prepareBoost(period, mutate = r => r(168) = (r(168) | 0x01).toByte)), "TD attributes are not allowed")
-        d.appendAndAssertFailed(boost(period, prepareBoost(period, mutate = r => r(520) = (r(520) ^ 0x01).toByte)), "TDX measurement is not approved")
-        val challengeHeight = prepareBoost(period)
-        d.appendAndAssertSucceed(boost(period, challengeHeight))
+        d.appendAndAssertFailed(boost(period, prepareBoost(period, mutate = r => r(472) = (r(472) ^ 0x01).toByte)), "TDX OS measurements are not approved")
+        def replaceConfig(from: String, to: String): ByteStr = ByteStr(new String(devnetDoc.arr, UTF_8).replace(from, to).getBytes(UTF_8))
+        val otherInstance = replaceConfig("\"instance_id\":\"devnet\"", "\"instance_id\":\"another\"")
+        d.appendAndAssertFailed(boost(period, prepareBoost(period), doc = otherInstance), "Dstack MR config does not match the quote")
+        val scripts = replaceConfig("\"init_script_hashes\":[]", "\"init_script_hashes\":[\"01\"]")
+        d.appendAndAssertFailed(boost(period, prepareBoost(period, doc = scripts), doc = scripts), "Expected empty dstack init_script_hashes")
+
+        d.appendAndAssertSucceed(updatePolicy(os, Nil, kmsDigests, d.lastBlock.header.timestamp))
+        d.appendAndAssertFailed(boost(period, prepareBoost(period)), "Dstack compose hash is not approved")
+        d.appendAndAssertSucceed(updatePolicy(os, Seq(compose), Nil, d.lastBlock.header.timestamp))
+        d.appendAndAssertFailed(boost(period, prepareBoost(period)), "Dstack key provider ID is not approved")
+        d.appendAndAssertSucceed(updatePolicy(os, Seq(compose), kmsDigests, d.lastBlock.header.timestamp))
+
+        val challengeHeight = prepareBoost(period, doc = otherInstance, mutate = r => r(520) = (r(520) ^ 0x02).toByte)
+        d.appendAndAssertSucceed(boost(period, challengeHeight, doc = otherInstance))
         val enclaveHex = java.util.HexFormat.of().formatHex(enclaveKey)
         d.blockchain.accountData(secondAddress, s"boost:enclave:$period:$enclaveHex:operator").value.value shouldBe ByteStr(defaultAddress.bytes)
         d.blockchain.accountData(secondAddress, s"boost:enclave:$period:$enclaveHex:validator").value.value shouldBe ByteStr(
           otherStaker.toAddress.bytes
         )
-        d.appendAndAssertFailed(boost(period, challengeHeight), "Enclave is already registered")
+        d.appendAndAssertFailed(boost(period, challengeHeight, doc = otherInstance), "Enclave is already registered")
 
         val credit = IssuedAsset(d.blockchain.accountData(secondAddress, "reserve:asset").value.value.asInstanceOf[ByteStr])
         d.appendAndAssertSucceed(
@@ -1243,8 +1305,8 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.blockchain.accountData(secondAddress, s"work:$period:${otherStaker.toAddress}").value.value shouldBe 360L
         d.blockchain.accountData(secondAddress, "reserve:retired").value.value shouldBe 421L
 
-        val withdrawalPeriod = period + 64L
-        while (d.blockchain.height < withdrawalPeriod - 32L) d.appendBlock()
+        val withdrawalPeriod = period + 2L * generationPeriodLength
+        while (d.blockchain.height < withdrawalPeriod - generationPeriodLength) d.appendBlock()
         val renewalChallenge = prepareBoost(withdrawalPeriod)
         d.appendAndAssertSucceed(boost(withdrawalPeriod, renewalChallenge))
         while (d.blockchain.height < withdrawalPeriod) d.appendBlock()
@@ -1277,8 +1339,8 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.appendAndAssertSucceed(call("requestUnstake", Seq(CONST_LONG(10.waves))))
         def claimPrincipal() = call("claimUnstaked", Seq(text(defaultAddress.toString)))
         d.appendBlockE(claimPrincipal()) should produce("No WAVES stake is available to claim")
-        d.blockchain.accountData(secondAddress, s"$stake:until:$period").value.value shouldBe withdrawalPeriod + periodLength
-        while (d.blockchain.height < withdrawalPeriod + periodLength) d.appendBlock()
+        d.blockchain.accountData(secondAddress, s"$stake:until:$period").value.value shouldBe withdrawalPeriod + generationPeriodLength
+        while (d.blockchain.height < withdrawalPeriod + generationPeriodLength) d.appendBlock()
         d.appendAndAssertSucceed(claimPrincipal())
         d.blockchain.accountData(secondAddress, s"$stake:held").value.value shouldBe 0L
         d.appendBlockE(claimPrincipal()) should produce("No WAVES stake is available to claim")

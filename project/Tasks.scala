@@ -11,13 +11,14 @@ object Tasks {
   val mapper = new ObjectMapper() with ClassTagExtensions
   mapper.registerModule(DefaultScalaModule)
 
-  // V10 adds functions to V9 and inherits its variables and types.
+  // V10 extends V9 documentation.
   private def inheritedDocVersion(version: Int): Int = if (version == 10) 9 else version
 
+  private def docVersions(version: Int): Seq[Int] = Seq(inheritedDocVersion(version), version).distinct
+
   private def readFunctionData(baseLangDir: String, version: Int): Seq[(FuncSourceData, String)] = {
-    val versions = Seq(inheritedDocVersion(version), version).distinct
     for {
-      sourceVersion <- versions
+      sourceVersion <- docVersions(version)
       path          <- IO.listFiles(new File(s"$baseLangDir/doc/v$sourceVersion/funcs")).toSeq
       json = JsonValue.readHjson(IO.read(path)).asObject().toString
       func <- mapper.readValue[Map[String, List[FuncSourceData]]](json).head._2
@@ -148,8 +149,13 @@ object Tasks {
     }
 
     def readTypeData(version: Int): String = {
-      val typesJson = JsonValue.readHjson(IO.read(new File(s"$baseLangDir/doc/v${inheritedDocVersion(version)}/types.hjson"))).asObject().toString
-      val types     = mapper.readValue[Map[String, List[TypeSourceData]]](typesJson).head._2
+      val types = for {
+        sourceVersion <- docVersions(version)
+        path = new File(s"$baseLangDir/doc/v$sourceVersion/types.hjson")
+        if sourceVersion == inheritedDocVersion(version) || path.isFile
+        json = JsonValue.readHjson(IO.read(path)).asObject().toString
+        entry <- mapper.readValue[Map[String, List[TypeSourceData]]](json).head._2
+      } yield entry
       buildTypesStr(types, version.toString)
     }
 
