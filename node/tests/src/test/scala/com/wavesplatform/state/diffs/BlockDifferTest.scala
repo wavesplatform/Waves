@@ -2,7 +2,7 @@ package com.wavesplatform.state.diffs
 
 import com.wavesplatform.TestValues
 import com.wavesplatform.account.KeyPair
-import com.wavesplatform.block.BlockSnapshot
+import com.wavesplatform.block.{BlockSnapshot, MicroBlockSnapshot}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.crypto.DigestLength
@@ -17,8 +17,8 @@ import com.wavesplatform.state.{Blockchain, SnapshotBlockchain, StateSnapshot, T
 import com.wavesplatform.test.*
 import com.wavesplatform.test.DomainPresets.{TransactionStateSnapshot, WavesSettingsOps}
 import com.wavesplatform.test.node.*
-import com.wavesplatform.transaction.TxValidationError.InvalidStateHash
-import com.wavesplatform.transaction.{TxHelpers, TxVersion}
+import com.wavesplatform.transaction.TxValidationError.{InvalidStateHash, ToBigProof}
+import com.wavesplatform.transaction.{Proofs, TxHelpers, TxVersion}
 
 class BlockDifferTest extends FreeSpec with WithDomain {
   private val TransactionFee = 10
@@ -215,6 +215,37 @@ class BlockDifferTest extends FreeSpec with WithDomain {
             MiningConstraint.Unlimited
           ) shouldBe an[Left[InvalidStateHash, Result]]
         }
+    }
+
+    "rejects long proofs before Ride V10 when applying snapshots" in {
+      val sender = TxHelpers.signer(1)
+      withDomain(TransactionStateSnapshot, AddrWithBalance.enoughBalances(sender)) { d =>
+        val oversizedProof = ByteStr.fill(Proofs.MaxProofSize + 1)(1)
+        val tx = TxHelpers.transfer(sender).copy(proofs = Proofs(oversizedProof))
+        val block = d.createBlock(Seq(tx), stateHash = Some(d.lastBlock.header.stateHash))
+        val hitSource = d.posSelector.validateGenerationSignature(block).explicitGet()
+        val expectedError = Left(ToBigProof(Proofs.MaxProofSize, oversizedProof.size))
+
+        BlockDiffer.fromBlock(
+          d.blockchain,
+          Some(d.lastBlock),
+          block,
+          Some(BlockSnapshot(block.id(), Nil)),
+          MiningConstraint.Unlimited,
+          hitSource
+        ) shouldBe expectedError
+
+        val stateHash = ByteStr.fill(DigestLength)(1)
+        val micro = d.createMicroBlock(Some(stateHash))(tx)
+        BlockDiffer.fromMicroBlock(
+          d.blockchain,
+          d.blockchain.lastBlockTimestamp,
+          stateHash,
+          micro,
+          Some(MicroBlockSnapshot(micro.totalResBlockSig, Nil)),
+          MiningConstraint.Unlimited
+        ) shouldBe expectedError
+      }
     }
 
     "result of txs validation should be equal the result of snapshot apply" in {

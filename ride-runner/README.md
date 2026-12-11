@@ -8,13 +8,13 @@ Allows running Ride without a local Waves Node:
 ## How to build
 
 1. A common step from the repository root: `./build-with-docker.sh`
-2. _Optional_. If you need a Docker image, run: `docker build -t wavesplatform/ride-runner ride-runner/docker`
+2. For a Docker image, stage the tarball and platform-specific Conscrypt JARs with `sbt buildRIDERunnerForDocker`, then run `docker build -t wavesplatform/ride-runner ride-runner/docker`.
 
 ### Artifacts
 
 * DEB package: `ride-runner/target/waves-ride-runner_${version}_all.deb`
 * Fat JAR for running RIDE with a prepared state: `ride-runner/target/waves-ride-runner-all-${version}.jar`
-* Standalone app and service: `ride-runner/docker/ride-runner-targer/waves-ride-runner.tgz`.
+* Standalone app and service: `ride-runner/docker/target/waves-ride-runner.tgz`.
   It has the `waves-ride-runner_${version}` directory. Notable:
     * `/bin/waves-ride-runner` - main entrypoint.
         * Runs `RideRunnerWithBlockchainUpdatesService` by default.

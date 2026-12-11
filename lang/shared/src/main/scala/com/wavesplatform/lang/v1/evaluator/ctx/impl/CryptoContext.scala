@@ -14,6 +14,7 @@ import com.wavesplatform.lang.v1.compiler.{CompilerContext, Terms}
 import com.wavesplatform.lang.v1.evaluator.Contextful.NoContext
 import com.wavesplatform.lang.v1.evaluator.ContextfulVal
 import com.wavesplatform.lang.v1.evaluator.FunctionIds.*
+import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.MlDsa
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA.DigestAlgorithm
 import com.wavesplatform.lang.v1.evaluator.ctx.{BaseFunction, EvaluationContext, NativeFunction}
 import com.wavesplatform.lang.v1.{BaseGlobal, CTX}
@@ -560,11 +561,11 @@ object CryptoContext {
 
       }
 
-    val validateCertificateChain: BaseFunction[NoContext] =
+    def certificateChainValidation(name: String, id: Short, offline: Boolean): BaseFunction[NoContext] =
       NativeFunction(
-        "validateCertificateChain",
+        name,
         43,
-        VALIDATE_CERT_CHAIN,
+        id,
         BYTESTR,
         ("certificateChain", LIST(BYTESTR)),
         ("crls", LIST(BYTESTR)),
@@ -572,7 +573,9 @@ object CryptoContext {
       ) {
         case ARR(certChain) :: ARR(crls) :: CONST_LONG(timestamp) :: Nil =>
           (for {
-            _ <- Either.raiseWhen(certChain.isEmpty)("Certificate chain must contain at least one certificate")
+            _ <- Either.raiseWhen(certChain.isEmpty || (!offline && certChain.size < 2))(
+              if (offline) "Certificate chain must contain a trust anchor" else "Certificate chain must contain at least two certificates"
+            )
             _ <- Either.raiseWhen(certChain.length > 5)("Certificate chain can not contain more than 5 certificates")
             _ <- Either.raiseWhen(certChain.size - 1 != crls.size)(
               s"Certificate chain contains ${certChain.size} certificates and requires ${certChain.size - 1} CRLs, ${crls.size} provided"
@@ -588,14 +591,18 @@ object CryptoContext {
               "CRLs must be ByteVectors"
             )
 
-            pk <- global.validateTDXCertChain(certChainBytes, crlBytes, timestamp, offline = version >= V10)
+            pk <- global.validateTDXCertChain(certChainBytes, crlBytes, timestamp, offline)
           } yield ByteStr(pk)).left.map(s => CommonError(s)).flatMap(bs => CONST_BYTESTR(bs))
         case xs =>
           notImplemented[Id, EVALUATED](
-            "validateCertificateChain(certificateChain:List[ByteVector], crls:List[ByteVector], timestamp:Int)",
+            s"$name(certificateChain:List[ByteVector], crls:List[ByteVector], timestamp:Int)",
             xs
           )
       }
+
+    val validateCertificateChain = certificateChainValidation("validateCertificateChain", VALIDATE_CERT_CHAIN, offline = false)
+    val validateCertificateChainOffline =
+      certificateChainValidation("validateCertificateChainOffline", VALIDATE_CERT_CHAIN_OFFLINE, offline = true)
 
     val ed25519Verify: BaseFunction[NoContext] =
       NativeFunction("ed25519Verify", 500, ED25519_VERIFY, BOOLEAN, ("message", BYTESTR), ("signature", BYTESTR), ("publicKey", BYTESTR)) {
@@ -743,6 +750,23 @@ object CryptoContext {
           )
       }
 
+    def mlDsaVerify(algorithm: MlDsa, id: Short, complexity: Long): BaseFunction[NoContext] = {
+      val name = s"mlDsa${algorithm.level}Verify"
+      NativeFunction(name, complexity, id, BOOLEAN, ("message", BYTESTR), ("sig", BYTESTR), ("pub", BYTESTR)) {
+        case CONST_BYTESTR(msg) :: CONST_BYTESTR(_) :: CONST_BYTESTR(_) :: Nil if msg.size > DataTxMaxBytes =>
+          Left(s"Invalid message size = ${msg.size} bytes, must be not greater than ${DataTxMaxBytes / 1024} KB")
+        case CONST_BYTESTR(msg) :: CONST_BYTESTR(sig) :: CONST_BYTESTR(pub) :: Nil =>
+          Right(
+            CONST_BOOLEAN(
+              sig.size == algorithm.signatureSize &&
+                pub.size == algorithm.publicKeySize &&
+                global.mlDsaVerify(algorithm, msg.arr, sig.arr, pub.arr)
+            )
+          )
+        case xs => notImplemented[Id, EVALUATED](s"$name(message: ByteVector, sig: ByteVector, pub: ByteVector)", xs)
+      }
+    }
+
     val v1Functions =
       Array(
         keccak256F,
@@ -807,7 +831,19 @@ object CryptoContext {
     val fromV10Ctx = fromV9Ctx |+| CTX[NoContext](
       List(tdxQuoteReportType),
       Map.empty,
-      Array(validateX509Crl, dcapIssuerRole, parseDcapCollateralMetadata, tdxQuoteCollateralKeys, verifyTdxQuote, ed25519Verify, parseDstackMrConfig)
+      Array(
+        mlDsaVerify(MlDsa.MlDsa44, MLDSA44VERIFY, 250),
+        mlDsaVerify(MlDsa.MlDsa65, MLDSA65VERIFY, 350),
+        mlDsaVerify(MlDsa.MlDsa87, MLDSA87VERIFY, 450),
+        validateCertificateChainOffline,
+        validateX509Crl,
+        dcapIssuerRole,
+        parseDcapCollateralMetadata,
+        tdxQuoteCollateralKeys,
+        verifyTdxQuote,
+        ed25519Verify,
+        parseDstackMrConfig
+      )
     )
 
     version match {

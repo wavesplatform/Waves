@@ -144,6 +144,13 @@ object CommonValidation {
       )
     )
 
+  def validateProofSize(blockchain: Blockchain, tx: Transaction): Either[ValidationError, Unit] = tx match {
+    case proven: Proven =>
+      val maxProofSize = if (blockchain.isFeatureActivated(BlockchainFeatures.RideV10)) Proofs.MaxProofSizeRideV10 else Proofs.MaxProofSize
+      Proofs.validate(proven.proofs.proofs, maxProofSize)
+    case _ => Right(())
+  }
+
   def disallowBeforeActivationTime[T <: Transaction](blockchain: Blockchain, tx: T): Either[ValidationError, T] = {
     def activationBarrier(b: BlockchainFeature, msg: Option[String] = None): Either[ActivationError, T] =
       Either.cond(

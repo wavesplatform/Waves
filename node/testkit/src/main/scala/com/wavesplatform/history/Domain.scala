@@ -319,8 +319,12 @@ case class Domain(
   def commitForNextPeriod(generators: KeyPair*): Unit = {
     val period  = nextBlockPeriod.next
     val pending = generators.filterNot(g => blockchain.committedGenerators(period).exists(_._1 == g.toAddress))
-    if (pending.nonEmpty)
-      appendAndAssertSucceed(pending.map(g => TxHelpers.commitToGeneration(period.start, g, timestamp = lastBlock.header.timestamp))*)
+    if (pending.nonEmpty) {
+      val senderBound = blockchain.isFinalityImprovementsActivated(blockchain.height + 1)
+      appendAndAssertSucceed(
+        pending.map(g => TxHelpers.commitToGeneration(period.start, g, timestamp = lastBlock.header.timestamp, senderBound = senderBound))*
+      )
+    }
   }
 
   /** Appends blocks up to `height`, committing the miner and `generators` for each period the chain enters: once anyone

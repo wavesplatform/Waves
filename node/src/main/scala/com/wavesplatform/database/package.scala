@@ -650,8 +650,9 @@ package object database {
   }
 
   /** A block read back from the database. It was validated when appended, and the rules may have tightened since: a header accepted before
-    * [[com.wavesplatform.features.BlockchainFeatures.FinalityImprovements]] (duplicate or unsorted feature votes) fails Validators.validateBlock
-    * now, yet it must still load, roll back, be served to peers and be exported.
+    * [[com.wavesplatform.features.BlockchainFeatures.FinalityImprovements]] or [[com.wavesplatform.features.BlockchainFeatures.RideV10]]
+    * (duplicate or unsorted feature votes) fails Validators.validateBlock now, yet it must still load, roll back, be served to peers and be
+    * exported.
     */
   def createBlock(header: BlockHeader, signature: ByteStr, txs: Seq[Transaction]): Block =
     Block(header, signature, txs)

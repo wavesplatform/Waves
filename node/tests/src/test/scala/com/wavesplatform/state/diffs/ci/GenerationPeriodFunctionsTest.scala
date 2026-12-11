@@ -82,7 +82,7 @@ class GenerationPeriodFunctionsTest extends FreeSpec with WithDomain {
       d.setProbe()
       val current = d.nextBlockPeriod
       val next    = current.next
-      d.appendBlock(commitToGeneration(next.start, defaultSigner, timestamp = d.lastBlock.header.timestamp))
+      d.commitForNextPeriod(defaultSigner)
       def committed(generator: Address, at: Long) = d.probe(1L, generator, at)("committed")
 
       committed(defaultAddress, next.start.toInt.toLong) shouldBe true

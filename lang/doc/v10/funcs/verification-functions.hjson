@@ -51,11 +51,51 @@
       complexity: 100
     }
     {
+      name: "validateCertificateChainOffline"
+      params: [ "List[ByteVector]", "List[ByteVector]", "Int" ]
+      doc: "Validates a DER P-256 certificate chain against its caller-supplied root and full CRLs, and returns the first certificate's public key."
+      paramsDoc: [ "Certificates in leaf-to-root order.", "One full DER CRL per non-root certificate, in leaf-to-root order.", "The validation time in milliseconds since the Unix epoch." ]
+      complexity: 43
+    }
+    {
       name: "validateX509Crl"
       params: [ "ByteVector", "ByteVector", "Int" ]
       doc: "Validates a full, unscoped P-256 X.509 CRL and returns its CRL number, nextUpdate, and thisUpdate. Times are in milliseconds since the Unix epoch."
       paramsDoc: [ "The DER CRL.", "The DER issuer certificate.", "The validation time in milliseconds since the Unix epoch." ]
       complexity: 500
+    }
+    {
+      name: "mlDsa44Verify"
+      params: [ "ByteVector", "ByteVector", "ByteVector" ]
+      doc: "Verifies a pure ML-DSA-44 signature with an empty context. Returns false for invalid signatures or incorrect key or signature lengths."
+      paramsDoc: [
+        "Message (up to 150 KiB)."
+        "Raw signature (2420 bytes)."
+        "Raw public key (1312 bytes)."
+      ]
+      complexity: 250
+    }
+    {
+      name: "mlDsa65Verify"
+      params: [ "ByteVector", "ByteVector", "ByteVector" ]
+      doc: "Verifies a pure ML-DSA-65 signature with an empty context. Returns false for invalid signatures or incorrect key or signature lengths."
+      paramsDoc: [
+        "Message (up to 150 KiB)."
+        "Raw signature (3309 bytes)."
+        "Raw public key (1952 bytes)."
+      ]
+      complexity: 350
+    }
+    {
+      name: "mlDsa87Verify"
+      params: [ "ByteVector", "ByteVector", "ByteVector" ]
+      doc: "Verifies a pure ML-DSA-87 signature with an empty context. Returns false for invalid signatures or incorrect key or signature lengths."
+      paramsDoc: [
+        "Message (up to 150 KiB)."
+        "Raw signature (4627 bytes)."
+        "Raw public key (2592 bytes)."
+      ]
+      complexity: 450
     }
   ]
 }

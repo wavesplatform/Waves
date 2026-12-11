@@ -120,10 +120,7 @@ class WorkBoostTest extends FreeSpec with WithDomain {
         balances :+ AddrWithBalance(defaultSigner.toAddress) :+ AddrWithBalance(generator.toAddress, 15000.waves)
       ) { d =>
         val zero = d.nextBlockPeriod
-        d.appendBlock(
-          commitToGeneration(zero.next.start, defaultSigner, timestamp = d.lastBlock.header.timestamp),
-          commitToGeneration(zero.next.start, generator, timestamp = d.lastBlock.header.timestamp)
-        )
+        d.commitForNextPeriod(defaultSigner, generator)
         d.appendBlock(transfer(generator, defaultSigner.toAddress, 10000.waves, timestamp = d.lastBlock.header.timestamp))
         d.advanceTo(zero.end.toInt - 1)
         d.appendKeyBlock()

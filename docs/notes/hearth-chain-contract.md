@@ -8,9 +8,9 @@ The prototype lives in [collateral.ride](../../node/tests/src/test/resources/hea
 
 ## Ride V10 and offline revocation
 
-Feature 30 gates V10 scripts. V10 invoke expressions require both Ride V10 and Continuation Transaction activation. The Scala.js bundle compiles V10 and exposes its metadata. The DCAP verification primitives execute on the JVM.
+Feature 28 gates V10 scripts. V10 invoke expressions require both Ride V10 and Continuation Transaction activation. The Scala.js bundle compiles V10 and exposes its metadata. The DCAP verification primitives execute on the JVM.
 
-V10 chain validation matches one authenticated CRL to each non-root certificate, in leaf-to-root order. It checks issuer, signature, revocation, and the exact signed CRL window at the supplied chain timestamp. PKIX handles path validation with its revocation checker disabled because host OCSP and CRL settings can change its behavior. V9 keeps its existing path. The registry checks both CRL windows at `lastBlock.timestamp` before using them in `StartBoost`.
+V10 chain validation matches one authenticated CRL to each non-root certificate, in leaf-to-root order. It checks issuer, signature, revocation, and the exact signed CRL window at the supplied chain timestamp. PKIX handles path validation with its revocation checker disabled because host OCSP and CRL settings can change its behavior. `validateCertificateChainOffline` takes the registry trust anchor. `validateCertificateChain` requires the Intel SGX root. The registry checks both CRL windows at `lastBlock.timestamp` before using them in `StartBoost`.
 
 ## Evidence transport and renewal
 
@@ -62,9 +62,9 @@ From the worktree root, run `sbt "benchmark/Jmh/run -p fixtures=$PWD/node/tests/
 | `dcapIssuerRole` | 100 | 2.2 | 0.07× |
 | `parseDcapCollateralMetadata` | 500 | 15.9 | 0.51× |
 | `validateX509Crl` | 500 | 31.8 | 1.02× |
-| `validateCertificateChain` (V10) | 43 | 36.1 | 1.15× |
+| `validateCertificateChainOffline` | 43 | 36.1 | 1.15× |
 | `tdxQuoteCollateralKeys` | 1000 | 68.0 | 2.17× |
 | `verifyTdxQuote` | 3000 | 219.3 | 7.01× |
 | `ed25519Verify` | 500 | Pending | Pending |
 
-The recommendation is to keep the listed costs for the six new Ride V10 primitives. The five measured primitives have larger complexity ratios than their measured time ratios. Keep the Ed25519 cost provisional until it is benchmarked. V10 `validateCertificateChain` shares the signature primitive's cost and took 15% longer with this chain. The benchmark uses warm, repeated inputs. Measure fresh certificate and CRL inputs before lowering any of the DCAP costs.
+The recommendation is to keep the listed costs for the six new Ride V10 primitives. The five measured primitives have larger complexity ratios than their measured time ratios. Keep the Ed25519 cost provisional until it is benchmarked. `validateCertificateChainOffline` shares the signature primitive's cost and took 15% longer with this chain. The benchmark uses warm, repeated inputs. Measure fresh certificate and CRL inputs before lowering any of the DCAP costs.

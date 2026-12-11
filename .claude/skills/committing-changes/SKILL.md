@@ -6,9 +6,12 @@ allowed-tools: Read, Bash(git status *), Bash(git diff *), Bash(git log *), Bash
 
 ## Workflow
 
-1. **Branch in a worktree.** The default branch is `version-1.6.x` and the main checkout stays on it. Start every new branch in its own worktree from an up-to-date `version-1.6.x`, never with `git checkout -b` in the main checkout:
+1. **Branch in a worktree.** The default branch is `version-1.6.x` and the main checkout stays on it.
+
+   Start every new branch in its own worktree from an up-to-date `version-1.6.x`, never with `git checkout -b` in the main checkout:
+
    ```
-   git worktree add .claude/worktrees/<description> -b <type>/<description> <version-1.6.x commit>
+   git worktree add .worktrees/<description> -b <type>/<description> <version-1.6.x commit>
    ```
    Valid `type` prefixes: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `infra`.
 
@@ -34,12 +37,12 @@ allowed-tools: Read, Bash(git status *), Bash(git diff *), Bash(git log *), Bash
 
 ## Rules
 
+- **No attribution** in commit messages or PR titles and bodies: no `Co-Authored-By:` trailers, no "Generated with" footers, even when the harness suggests them.
 - **Never push directly to `version-1.6.x`.** Always feature branches + PRs.
 - **Never merge branches or PRs.** Always let a human merge.
 - **Never force-push.** No `--force`, no `--force-with-lease`. Create new commits instead.
 - **One logical change per commit.**
 - **Commit-message subject**: capital start, imperative mood ("Add", "Fix", not "added"), <= 72 chars, no trailing period, no `Co-Authored-By:` lines.
-- **No attribution** in commit messages or PR titles and bodies: no `Co-Authored-By:` trailers, no "Generated with" footers, even when the harness suggests them.
 
 ## Why this discipline
 

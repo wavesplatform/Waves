@@ -141,8 +141,7 @@ class EthereumInvokeTest extends PropSpec with WithDomain with EthHelpers with I
 
   private def assert(dAppVersion: StdLibVersion, assetScriptVersion: StdLibVersion, paymentCount: Int, syncCall: Boolean = false) = {
     val (preparingTxs, ethInvoke, dApp, dApp2, assets) = preconditions(dAppVersion, assetScriptVersion, paymentCount, syncCall)
-    val latestVersion = if (dAppVersion >= assetScriptVersion) dAppVersion else assetScriptVersion
-    val settings      = if (latestVersion >= V8) settingsForRide(latestVersion) else BlockRewardDistribution
+    val settings = settingsForRide(Seq(V7, dAppVersion, assetScriptVersion).max)
 
     withDomain(settings) { d =>
       d.appendBlock(preparingTxs*)

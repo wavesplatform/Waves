@@ -29,7 +29,7 @@ func activeCrl(prefix: String, label: String, at: Int) = {
 
 func issuerKey(cert: ByteVector) = {
   let at = lastBlock.timestamp
-  validateCertificateChain([cert, root], [activeCrl("rootCrl", "Root CRL", at)], at)
+  validateCertificateChainOffline([cert, root], [activeCrl("rootCrl", "Root CRL", at)], at)
 }
 
 func crlUpdates(prefix: String, source: String, dataKey: String, part: Int, issuer: ByteVector) = {
@@ -111,7 +111,7 @@ func registeredPcsBody(prefix: String, signerId: ByteVector, rootCrl: ByteVector
   let head = getBinary(this, prefix + ":head").valueOrElse(base16'')
   let body = head + tail
   let signer = getBinary(this, pcsSignerKey(signerId)).valueOrErrorMessage("TCB signer is required")
-  let signerKey = validateCertificateChain([signer, root], [rootCrl], at)
+  let signerKey = validateCertificateChainOffline([signer, root], [rootCrl], at)
   let signature = getBinary(this, pcsSignatureKey(prefix, getBinaryValue(this, prefix + ":hash"), signerId))
     .valueOrErrorMessage("PCS signature is required for this signer")
   if (!p256Verify(body, signature, signerKey)) then throw("Stored PCS collateral signature is invalid")
@@ -200,7 +200,7 @@ func setup(rootCert: ByteVector, os: List[ByteVector], compose: List[ByteVector]
   if (isDefined(getBinary(this, "pki:root"))) then throw("Registry is already set up")
   else if (initialSupply <= 0) then throw("Cred initial supply must be positive")
   else {
-    strict rootKey = validateCertificateChain([rootCert], [], lastBlock.timestamp)
+    strict rootKey = validateCertificateChainOffline([rootCert], [], lastBlock.timestamp)
     let cred = Issue("Hearth Cred", "Hearth compute credits", initialSupply, 8, true)
     let asset = calculateAssetId(cred)
     boostPolicy(os, compose, kms) ++ [BinaryEntry("pki:root", rootCert), cred,

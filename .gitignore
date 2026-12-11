@@ -6,7 +6,7 @@
 .bloop
 .metals
 metals.sbt
-
+.worktrees
 # scala build folders and files
 target
 *.tgz

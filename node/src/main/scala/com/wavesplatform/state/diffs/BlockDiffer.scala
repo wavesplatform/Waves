@@ -2,6 +2,7 @@ package com.wavesplatform.state.diffs
 
 import cats.implicits.{catsSyntaxOption, catsSyntaxSemigroup}
 import cats.syntax.either.*
+import cats.syntax.foldable.*
 import com.wavesplatform.account.Address
 import com.wavesplatform.block.Block.BlockId
 import com.wavesplatform.block.{Block, BlockSnapshot, FinalizationVoting, MicroBlock, MicroBlockSnapshot}
@@ -200,6 +201,7 @@ object BlockDiffer {
       initSnapshot <- TracedResult(initSnapshotE.leftMap(GenericError(_)))
       prevStateHash = maybePrevBlock.flatMap(_.header.stateHash).getOrElse(blockchain.lastStateHash(None))
       hasChallenge  = block.header.challengedHeader.isDefined
+      _ <- TracedResult(block.transactionData.traverse_(CommonValidation.validateProofSize(blockchainWithNewBlock, _)))
       r <- snapshot match {
         case Some(BlockSnapshot(_, txSnapshots)) =>
           TracedResult.wrapValue(
@@ -269,6 +271,7 @@ object BlockDiffer {
         )
       )
       _ <- TracedResult(micro.signaturesValid())
+      _ <- TracedResult(micro.transactionData.traverse_(CommonValidation.validateProofSize(blockchain, _)))
       r <- snapshot match {
         case Some(MicroBlockSnapshot(_, txSnapshots)) =>
           TracedResult.wrapValue(apply(blockchain, prevStateHash, StateSnapshot.empty, hasNg = true, micro.transactionData, txSnapshots))

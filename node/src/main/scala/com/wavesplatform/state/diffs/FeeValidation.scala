@@ -77,7 +77,7 @@ object FeeValidation {
     FeeConstants
       .get(tx.tpe)
       .map { baseFee =>
-        tx match {
+        val typeFee: Long = tx match {
           case tx: MassTransferTransaction =>
             baseFee + (tx.transfers.size + 1) / 2
           case tx: DataTransaction =>
@@ -115,8 +115,19 @@ object FeeValidation {
 
           case _ => baseFee
         }
+        tx match {
+          case proven: Proven => typeFee + proofFeeUnits(blockchain, proven)
+          case _              => typeFee
+        }
       }
       .toRight(UnsupportedTransactionType)
+  }
+
+  private def proofFeeUnits(blockchain: Blockchain, tx: Proven): Long = {
+    val proofSize = tx.proofs.proofs.iterator.map(_.arr.length.toLong).sum
+    if (blockchain.isFeatureActivated(BlockchainFeatures.RideV10) && proofSize > Proofs.MaxProofs.toLong * Proofs.MaxProofSize)
+      (proofSize - 1) / 1024
+    else 0L
   }
 
   private def feeAfterSponsorship(txAsset: Asset, blockchain: Blockchain, tx: Transaction): Either[ValidationError, FeeInfo] = {
