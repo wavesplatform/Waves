@@ -54,9 +54,9 @@ class ReadOnlyDB(db: RocksDB, readOptions: ReadOptions) {
     * @see
     *   RDB.newColumnFamilyOptions
     */
-  def prefixExists(prefix: Array[Byte]): Boolean = Using.resource(db.newIterator(readOptions.setTotalOrderSeek(false).setPrefixSameAsStart(true))) {
-    iter =>
+  def prefixExists(prefix: Array[Byte], cfh: ColumnFamilyHandle): Boolean =
+    Using.resource(db.newIterator(cfh, readOptions.setTotalOrderSeek(false).setPrefixSameAsStart(true))) { iter =>
       iter.seek(prefix)
       iter.isValid
-  }
+    }
 }

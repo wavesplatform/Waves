@@ -72,7 +72,8 @@ class DbSettingsSpecification extends FlatSpec {
         enableStatistics = false,
         allowMmapReads = false,
         parallelism = 2,
-        maxOpenFiles = 100
+        maxOpenFiles = 100,
+        bottommostFileCompactionDelay = Map("tx" -> 86400L, "tx-snapshot" -> 86400L, "invoke-results" -> 86400L)
       )
     )
 
@@ -95,7 +96,9 @@ class DbSettingsSpecification extends FlatSpec {
         .toMap
       delays("tx") shouldBe 4294967295L
       delays("tx-snapshot") shouldBe 86400L
-      delays("invoke-results") shouldBe 0L
+      delays("invoke-results") shouldBe 86400L
+      delays("asset-history") shouldBe 0L
+      delays("order-history") shouldBe 0L
     }
   }
 }

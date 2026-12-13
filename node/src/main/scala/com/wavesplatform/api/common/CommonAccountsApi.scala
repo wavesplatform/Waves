@@ -5,7 +5,7 @@ import com.wavesplatform.account.{Address, Alias}
 import com.wavesplatform.api.common.AddressPortfolio.{assetBalanceIterator, nftIterator}
 import com.wavesplatform.api.common.lease.AddressLeaseInfo
 import com.wavesplatform.common.state.ByteStr
-import com.wavesplatform.database.{AddressId, DBExt, DBResource, KeyTag, Keys, RDB}
+import com.wavesplatform.database.{AddressId, DBExt, DBResource, KeyTag, Keys, RDB, readCurrentData}
 import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.state.{AccountScriptInfo, AssetDescription, Blockchain, DataEntry, SnapshotBlockchain}
@@ -111,7 +111,7 @@ object CommonAccountsApi {
         .get(address)
         .fold(Array.empty[DataEntry[?]])(_.filter { case (k, _) => pattern.forall(_.matcher(k).matches()) }.values.toArray.sortBy(_.key))
 
-      rdb.db.resourceObservable.flatMap { dbResource =>
+      rdb.db.resourceObservable(rdb.dataCurrentHandle.handle).flatMap { dbResource =>
         dbResource
           .get(Keys.addressId(address))
           .fold(Observable.fromIterable(entriesFromDiff)) { addressId =>
@@ -183,7 +183,7 @@ object CommonAccountsApi {
             val dataKey = new String(iter.key().drop(prefix.length), StandardCharsets.UTF_8)
             if (matches(dataKey)) {
               nextDbEntry = Option(iter.value()).map { arr =>
-                Keys.data(addressId, dataKey).parse(arr).entry
+                readCurrentData(dataKey)(arr).entry
               }
             }
             iter.next()

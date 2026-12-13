@@ -633,7 +633,7 @@ case class Domain(
 
   val assetsApi: CommonAssetsApi = CommonAssetsApi(
     () => blockchainUpdater.bestLiquidSnapshot.orEmpty,
-    rdb.db,
+    rdb,
     blockchain
   )
 

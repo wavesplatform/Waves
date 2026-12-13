@@ -46,7 +46,7 @@ class RocksDBSeekForPrevBenchmark {
   @Benchmark
   def get(st: BaseSt, bh: Blackhole): Unit = {
     bh.consume {
-      readCurrentData(st.keyString)(st.rdb.db.get(st.currentDataKey)).height
+      readCurrentData(st.keyString)(st.rdb.db.get(st.rdb.dataCurrentHandle.handle, st.currentDataKey)).height
     }
   }
 }
@@ -66,7 +66,7 @@ object RocksDBSeekForPrevBenchmark {
     val addressId: AddressId = AddressId(1L)
 
     val keyString                                = "key"
-    val currentDataKey: Array[Byte]              = Keys.data(addressId, keyString).keyBytes
+    val currentDataKey: Array[Byte]              = Keys.data(addressId, keyString, rdb.dataCurrentHandle).keyBytes
     val dataNodeKeyPrefix: Array[Byte]           = KeyTag.DataHistory.prefixBytes ++ addressId.toByteArray ++ keyString.getBytes
     def dataNodeKey(height: Height): Array[Byte] = dataNodeKeyPrefix ++ Ints.toByteArray(height.toInt)
 
@@ -76,7 +76,7 @@ object RocksDBSeekForPrevBenchmark {
 
     Using.Manager { use =>
       val wb = use(new WriteBatch())
-      wb.put(currentDataKey, writeCurrentData(CurrentData(dataEntry, Height(10000))))
+      wb.put(rdb.dataCurrentHandle.handle, currentDataKey, writeCurrentData(CurrentData(dataEntry, Height(10000))))
       (1 to 1000).foreach { h =>
         wb.put(dataNodeKey(Height(h)), writeDataNode(DataNode(dataEntry, Height(h - 1))))
       }

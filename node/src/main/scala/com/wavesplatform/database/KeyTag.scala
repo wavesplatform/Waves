@@ -64,7 +64,8 @@ enum KeyTag {
     CommittedGenerators,
     ConflictGenerators,
     CommitmentTransactions,
-    GeneratorBalances
+    GeneratorBalances,
+    AssetHolder
 
   def prefixBytes: Array[Byte] = Shorts.toByteArray(ordinal.toShort)
 }

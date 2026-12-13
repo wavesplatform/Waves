@@ -176,3 +176,103 @@ Applying snapshots skips `BlockDiffer.prepareCaches`, so every account the block
 ## The last imported block is not persisted
 
 `import -h N` appends block N, but it stays the liquid block (`ngState`) and is dropped on exit, so the persisted height is N - 1; to persist N, import to N + 1. The same holds when an append fails: if N + 1 is rejected (e.g. `InvalidStateHash`), N is never written, and a later run with another jar starts by re-applying N. Check which run wrote a height with `waves util state-hash <height>` (the `StateHash` key is written in the same batch as the block, so it is missing for blocks appended with `store-state-hashes` off).
+
+## Mainnet import, 12 to 13 December 2026
+
+The run in `../waves-mainnet-data/data/LOG` relative to the main checkout ran from 17:28:35 to 06:04:04, about 12 h 35 min, with RocksDB 11.8.1. This is the baseline before the API index change. The output still has address transaction and lease sequence counters. The last statistics dump recorded 5,451,435 writes, 456,272,234,589 WAL bytes (424.94 GiB), and zero write stalls. It precedes shutdown by about five minutes.
+
+Join `compaction_started` and `compaction_finished` by job, using the start event for CF, reason and input size and the finish event for output size and time. All 2,318 jobs finished. Sum `table_file_creation` sizes outside those jobs for flush bytes. This includes the tail after the last dump. RocksDB's cumulative compaction write line includes flushes. Here amplification is (flush + compaction output) / flush. File moves cost no rewrite.
+
+| CF | Flush GiB | Input GiB | Compaction output GiB | Amplification | Jobs | Job seconds |
+|---|---:|---:|---:|---:|---:|---:|
+| default | 30.90 | 190.30 | 186.19 | 7.02 | 2032 | 1442.5 |
+| api | 9.44 | 50.69 | 48.72 | 6.16 | 271 | 572.3 |
+| by-height | 2.09 | 2.82 | 2.66 | 2.27 | 15 | 8.8 |
+| tx | 56.38 | 0.00 | 0.00 | 1.00 | 0 | 0.0 |
+| tx-snapshot | 53.79 | 0.00 | 0.00 | 1.00 | 0 | 0.0 |
+| tx-meta | 9.44 | 0.00 | 0.00 | 1.00 | 0 | 0.0 |
+| data-history | 13.71 | 0.00 | 0.00 | 1.00 | 0 | 0.0 |
+| invoke-results | 34.81 | 0.00 | 0.00 | 1.00 | 0 | 0.0 |
+| Total | 210.56 | 243.82 | 237.57 | 2.13 | 2318 | 2023.6 |
+
+SST writes totalled 448.13 GiB. Job time overlaps the appender and other jobs. With no stalls, fewer writes should help SSD endurance, while the effect on elapsed time needs measurement. Auto-compaction was off for tx-meta, leaving 91 L0 files (9.44 GiB pending). The 86,400 second delay on tx, tx-snapshot and invoke-results outlasted the import. Data-history had zero delay. All four moved files without rewriting them. Measure again after the delay and after compacting tx-meta.
+
+Only LevelMaxLevelSize and LevelL0FilesNum produced output. Their respective GiB were 131.88 and 54.31 for default, 29.92 and 18.79 for api, and 0.73 and 1.93 for by-height. No BottommostFiles jobs ran. Output to L4/L5/L6 was 48.84/60.49/76.86 GiB for default and 10.77/11.77/26.18 for api. By-height wrote 1.64/1.02 to L5/L6.
+
+### Attribution by key tag
+
+Match output file number and size to new-file entries in MANIFEST-000005 from the same DB. Decode the first two user-key bytes of both endpoints using the build's KeyTag ordinals. All default and api compaction outputs had matching endpoint tags thanks to the fixed prefix partitioner. This method excludes mixed files and does not apply to by-height. Retain the manifest alongside the log before rotation. The five interval columns are GiB per 15 successive ten-minute windows, labelled by approximate ending write count in millions. Values below 0.005 round to zero.
+
+| CF | Tag | Total GiB | 2.20 | 3.41 | 4.14 | 4.83 | 5.45 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| api | AddressTransactionHeightTypeAndNums | 46.17 |  |  |  |  |  |
+| default | Data | 37.75 | 4.71 | 7.96 | 6.68 | 6.41 | 12.00 |
+| default | AssetBalanceHistory | 36.54 | 15.05 | 10.63 | 3.83 | 3.39 | 3.65 |
+| default | FilledVolumeAndFee | 35.71 | 15.02 | 11.63 | 4.12 | 3.43 | 1.51 |
+| default | FilledVolumeAndFeeHistory | 34.85 | 14.72 | 11.33 | 3.90 | 3.94 | 0.97 |
+| default | WavesBalanceHistory | 17.09 | 5.34 | 4.70 | 2.28 | 3.02 | 1.75 |
+| default | AssetBalance | 9.94 | 6.70 | 1.98 | 0.86 | 0.18 | 0.22 |
+| default | LeaseDetailsHistory | 2.80 | 0.08 | 0.32 | 0.51 | 0.75 | 1.15 |
+| default | HeightOf | 2.49 | 0.94 | 0.75 | 0.15 | 0.20 | 0.45 |
+| default | ChangedAssetBalances | 1.87 | 1.04 | 0.45 | 0.14 | 0.15 | 0.10 |
+| api | AddressLeaseInfoSeq | 1.56 |  |  |  |  |  |
+| default | ChangedAddresses | 1.44 | 0.85 | 0.29 | 0.12 | 0.10 | 0.08 |
+| default | AddressId | 1.29 | 0.50 | 0.28 | 0.17 | 0.11 | 0.23 |
+| default | LeaseBalanceHistory | 1.01 | 0.08 | 0.18 | 0.19 | 0.27 | 0.29 |
+| default | LeaseDetails | 0.86 | 0.04 | 0.13 | 0.17 | 0.25 | 0.28 |
+| api | AddressTransactionSeqNr | 0.77 |  |  |  |  |  |
+| default | AddressScript | 0.61 | 0.04 | 0.15 | 0.21 | 0.09 | 0.11 |
+| default | AssetDetails | 0.52 | 0.06 | 0.13 | 0.12 | 0.10 | 0.11 |
+| default | ChangedWavesBalances | 0.51 | 0.22 | 0.14 | 0.06 | 0.06 | 0.04 |
+| default | WavesBalance | 0.41 | 0.19 | 0.16 | 0.03 | 0.02 | 0.01 |
+| default | IdToAddress | 0.20 | 0.11 | 0.04 | 0.01 | 0.03 | 0.01 |
+| default | AssetStaticInfo | 0.15 | 0.02 | 0.04 | 0.03 | 0.02 | 0.04 |
+| api | NftPossession | 0.10 |  |  |  |  |  |
+| default | AssetDetailsHistory | 0.10 | 0.01 | 0.03 | 0.02 | 0.01 | 0.02 |
+| api | GeneratorBalances | 0.08 |  |  |  |  |  |
+| default | LeaseBalance | 0.03 | 0.01 | 0.01 | 0.00 | 0.00 | 0.00 |
+| default | AddressIdOfAlias | 0.02 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 |
+| api | EthereumTransactionMeta | 0.02 |  |  |  |  |  |
+| api | AddressLeaseInfoSeqNr | 0.01 |  |  |  |  |  |
+| default | AddressScriptHistory | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | Sponsorship | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | AssetScript | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | SponsorshipHistory | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| api | NftCount | 0.00 |  |  |  |  |  |
+| default | AssetScriptHistory | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | Height | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | SafeRollbackHeight | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | FinalizedBlockHeight | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | LastAddressId | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | ActivatedFeatures | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | ApprovedFeatures | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | DisabledAliases | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| default | Version | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+
+Default accounted for 78.4% of output. Its top five tags contributed 87% of that. The two order fill tags contributed 70.56 GiB, the two balance histories 53.63 GiB, and current account data 37.75 GiB, including 12 of 23 GiB in the last window. Address transaction lists contributed 46.17 of 48.72 GiB in api. Removing counters and redundant heights still leaves address-first ranges overlapping. Measure the new API separately.
+
+### Follow-up experiments
+
+The three history streams (order fills and both balances) account for 88.48 GiB, 37% of output. Including current order fills and data brings the opportunity to 161.94 GiB. These are baseline costs, not predicted savings. Archive order fills only on replacement, keyed by update height, and count how often orders fill at multiple heights. Start with issued assets for height-first balance history. WAVES still needs efficient generating balance lookups, historical seeks and cleanup. Benchmark distribution and historical reads before extending the layout.
+
+For the overnight trial, keep leveled compaction and the multiplier of 10. Merge four 128 MiB buffers with a maximum of six on default and data-current, and increase the base level target from 256 to 512 MiB on those two CFs. This trades native memory and potentially more WAL retention for fewer flushes and less overlap. Compare with two/four buffers and 256 MiB separately on matched slices. Further experiments include a 1 GiB base, a multiplier of 6, and universal compaction on isolated current order fills. Measure peak disk, RSS, point reads, stalls, deferred work, rollback and import time. Compare logical state across layouts and per-CF digests within one layout.
+
+### Storage version 4 and the overnight run
+
+Use an empty DB directory. Version 4 requires a rebuild. Opening the previous directory can create CFs before the storage version check. Keep the original DB intact for comparison. The old run already had 203.4 GiB of live SSTs near shutdown, before allowing for WAL, temporary compaction output and the changed layout. Check available disk space before starting another copy.
+
+- `order-history` stores `FilledVolumeAndFeeHistory | updateHeight | orderId`. The current fill stays in default. The first fill at a distinct height only creates a history entry when an older fill exists. That entry stores the previous volume, fee and predecessor height. The current record supplies the previous fill's own height. A rollback of the first fill deletes the current key. Otherwise it restores the archive and deletes it. A block with several matches for the same order creates at most one archive.
+- `asset-history` stores `AssetBalanceHistory | height | assetId | addressId`. Rollback scans the height prefix instead of consulting ChangedAssetBalances. Cleanup deletes each superseded node at its previous height. Current balances remain address-first in default. AssetHolder is an empty value indexed by asset and address, written on first appearance and removed on rollback of that appearance. It retains former holders for historical distribution. Distribution and historical point reads follow predecessor heights, so an old query on a frequently updated holder can require many point reads. Measure this separately from import throughput.
+- `data-current` holds the same Data keys and values previously in default. Point reads, batched previous-height reads, prefix scans and rollback use this handle. All three new families share the main block cache. The import probe reports their L0 file counts and pending bytes.
+
+Only an import with no extensions and no cleanup interval uses the four-buffer merge and 512 MiB base on default and data-current. The 128 MiB size comes from `waves.db.rocksdb.write-buffer-size`. With six buffers the two families can together use 1.5 GiB of memtables before overhead. The other families have their own buffers. Enable `waves.db.rocksdb.enable-statistics` for the comparison. Capture LOG, OPTIONS and MANIFEST before reopening. Check compaction output for the new families and the AssetHolder tag, and compare the combined writes of default and the three new families with the old default.
+
+RocksDB 11.8.1 returned a null snapshot with in-place updates enabled, even for an iterator on another family. The standalone importer enables them only for data-current. Normal node and tool opens, imports with extensions and imports with cleanup keep snapshots available. Reverse seeks on in-place memtables also failed the WAVES balance-at-height test. Leave in-place updates off for default and api. The standalone importer still uses the shared WAL and a single write batch across all families.
+
+### Version 4 replay check, 13 December
+
+Compared the d7ed908950 jar with the version 4 working tree based on 8c0217904f. Both ran against mainnet-5487700 through import heights 100000, 150001, 350001 and 530001 with restarts between stages. The DBs used a 128 MiB main cache, 2 MiB write buffers, statistics and stored state hashes. The imports ran concurrently on temporary storage, so this checks correctness and exercises flushes. Timing and amplification are not representative of the overnight settings.
+
+All 530,000 persisted StateHash records matched. Iterating by-height tag 49 in key order and hashing each pair as two big-endian int32 lengths (key, value), then the key and value, gave SHA-256 `6ab932e9304020ef53fabafc817d9675b59e4bbc6ea6fb2bf6ca1944d0b297a4` for both. Every one of the 1,114,795 old asset history entries matched the value at its new key. There were 308,565 current asset balances and as many holder keys. All 54,760 current order fills matched. Walking their predecessor chains verified all 7,117 archives against the previous versions in the old DB. The old layout had 61,877 order history entries, so the new layout removed 88.5% of those entries over this range. The range had no account data entries. Test that path separately on a later slice.
+
+Across the four sessions, table creation events showed 3,663.89 versus 2,951.27 MiB of compaction output (19.4% less), and 845.06 versus 825.83 MiB of flushes. Default compactions fell from 1,763.23 to 1,122.78 MiB, api from 433.52 to 304.49 MiB, and by-height rose from 1,467.14 to 1,524.00 MiB. Asset-history flushed 23.22 MiB and order-history 0.15 MiB. Neither rewrote any SSTs. The comparison includes the API change, smaller flushes than production, and all tuning changes together.

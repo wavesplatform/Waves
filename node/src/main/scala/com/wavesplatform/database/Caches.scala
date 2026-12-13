@@ -274,7 +274,7 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
       newAddresses: Map[Address, AddressId],
       balances: Map[(AddressId, Asset), (CurrentBalance, BalanceNode)],
       leaseBalances: Map[AddressId, (CurrentLeaseBalance, LeaseBalanceNode)],
-      filledQuantity: Map[ByteStr, (CurrentVolumeAndFee, VolumeAndFeeNode)],
+      filledQuantity: Map[ByteStr, (CurrentVolumeAndFee, Option[VolumeAndFeeNode])],
       data: Map[(Address, String), (CurrentData, DataNode)],
       addressTransactions: util.Map[AddressId, util.Collection[TransactionId]],
       accountScripts: Map[AddressId, Option[AccountScriptInfo]],
@@ -429,7 +429,7 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
     } yield {
       val prevData = volumeAndFeeCache.get(orderId)
       val current  = CurrentVolumeAndFee(volume, fee, Height(height), prevData.height)
-      val node     = VolumeAndFeeNode(volume, fee, prevData.height)
+      val node     = Option.when(prevData.height != Height(0))(VolumeAndFeeNode(prevData.volume, prevData.fee, prevData.prevHeight))
       orderId -> (current, node)
     }
 

@@ -161,7 +161,7 @@ object Importer extends ScorexLogging {
           override def accountsApi: CommonAccountsApi =
             CommonAccountsApi(() => blockchainUpdater.snapshotBlockchain, rdb, blockchainUpdater)
           override def assetsApi: CommonAssetsApi =
-            CommonAssetsApi(() => blockchainUpdater.bestLiquidSnapshot.orEmpty, rdb.db, blockchainUpdater)
+            CommonAssetsApi(() => blockchainUpdater.bestLiquidSnapshot.orEmpty, rdb, blockchainUpdater)
           override def generatorsApi: CommonGeneratorsApi =
             CommonGeneratorsApi(rdb, blockchainUpdater)
         }
@@ -434,7 +434,7 @@ object Importer extends ScorexLogging {
       val scheduler = Schedulers.singleThread("appender")
       val time      = Time(settings.ntpServer)
 
-      val rdb = RDB.open(settings.dbSettings)
+      val rdb = RDB.openForImport(settings.dbSettings, settings.extensions.nonEmpty)
       val (blockchainUpdater, rdbWriter) =
         StorageFactory(settings, rdb, time, BlockchainUpdateTriggers.combined(triggers))
       ImportProbe.watch(rdb, () => rdbWriter.cacheStats)

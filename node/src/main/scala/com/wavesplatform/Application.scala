@@ -276,7 +276,7 @@ class Application(val actorSystem: ActorSystem, val settings: WavesSettings, con
       override val accountsApi: CommonAccountsApi =
         CommonAccountsApi(() => blockchainUpdater.snapshotBlockchain, rdb, blockchainUpdater)
       override val assetsApi: CommonAssetsApi =
-        CommonAssetsApi(() => blockchainUpdater.bestLiquidSnapshot.orEmpty, rdb.db, blockchainUpdater)
+        CommonAssetsApi(() => blockchainUpdater.bestLiquidSnapshot.orEmpty, rdb, blockchainUpdater)
       override def generatorsApi: CommonGeneratorsApi =
         CommonGeneratorsApi(rdb, blockchainUpdater)
     }

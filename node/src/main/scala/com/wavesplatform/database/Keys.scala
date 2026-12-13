@@ -14,6 +14,23 @@ import com.wavesplatform.utils.*
 
 case class CurrentBalance(balance: Long, height: Height, prevHeight: Height)
 object CurrentBalance {
+  def atHeight(current: CurrentBalance, target: Int, load: Height => BalanceNode): Option[(Int, Long)] = {
+    @scala.annotation.tailrec
+    def previous(h: Height): Option[(Int, Long)] =
+      if (h == Height(0)) None
+      else {
+        val node = load(h)
+        // readBalanceNode returns the singleton for a pruned key. A stored zero balance is a distinct node.
+        if (node eq BalanceNode.Empty) None
+        else if (h.toInt <= target) Some(h.toInt -> node.balance)
+        else previous(node.prevHeight)
+      }
+
+    if (current.height == Height(0)) None
+    else if (current.height.toInt <= target) Some(current.height.toInt -> current.balance)
+    else previous(current.prevHeight)
+  }
+
   val Unavailable: CurrentBalance = CurrentBalance(0L, Height(0), Height(0))
 }
 
@@ -78,8 +95,14 @@ object Keys {
   def assetBalance(addressId: AddressId, asset: IssuedAsset): Key[CurrentBalance] =
     Key(AssetBalance, addressId.toByteArray ++ asset.id.arr, readCurrentBalance, writeCurrentBalance)
 
-  def assetBalanceAt(addressId: AddressId, asset: IssuedAsset, height: Height): Key[BalanceNode] =
-    Key(AssetBalanceHistory, hBytes(asset.id.arr ++ addressId.toByteArray, height), readBalanceNode, writeBalanceNode)
+  def assetBalanceAt(addressId: AddressId, asset: IssuedAsset, height: Height, cfh: RDB.AssetHistoryHandle): Key[BalanceNode] =
+    Key(AssetBalanceHistory, h(height) ++ asset.id.arr ++ addressId.toByteArray, readBalanceNode, writeBalanceNode, Some(cfh.handle))
+
+  def assetHistoryPrefix(height: Height): Array[Byte] = AssetBalanceHistory.prefixBytes ++ h(height)
+
+  // Distribution needs asset order, including holders whose current balance is zero.
+  def assetHolder(asset: IssuedAsset, addressId: AddressId): Key[Unit] =
+    Key(AssetHolder, asset.id.arr ++ addressId.toByteArray, _ => (), _ => Array.emptyByteArray)
 
   def assetDetailsHistory(asset: IssuedAsset): Key[Seq[Height]] = historyKey(AssetDetailsHistory, asset.id.arr)
   def assetDetails(asset: IssuedAsset)(height: Height): Key[(AssetInfo, AssetVolumeInfo)] =
@@ -101,8 +124,8 @@ object Keys {
   def leaseDetails(leaseId: ByteStr)(height: Height): Key[Option[LeaseDetails]] =
     Key.opt(LeaseDetailsTag, height.toByteArray ++ leaseId.arr, readLeaseDetails, writeLeaseDetails)
 
-  def filledVolumeAndFeeAt(orderId: ByteStr, height: Height): Key[VolumeAndFeeNode] =
-    Key(FilledVolumeAndFeeHistory, hBytes(orderId.arr, height), readVolumeAndFeeNode, writeVolumeAndFeeNode)
+  def previousOrderFill(orderId: ByteStr, updateHeight: Height, cfh: RDB.OrderHistoryHandle): Key[Option[VolumeAndFeeNode]] =
+    Key.opt(FilledVolumeAndFeeHistory, h(updateHeight) ++ orderId.arr, readVolumeAndFeeNode, writeVolumeAndFeeNode, Some(cfh.handle))
 
   def filledVolumeAndFee(orderId: ByteStr): Key[CurrentVolumeAndFee] =
     Key(FilledVolumeAndFee, orderId.arr, readVolumeAndFee, writeVolumeAndFee)
@@ -111,11 +134,6 @@ object Keys {
 
   def changedWavesBalances(height: Height): Key[Seq[AddressId]] =
     Key(ChangedWavesBalances, h(height), readAddressIds, writeAddressIds)
-
-  def changedBalances(height: Height, asset: IssuedAsset): Key[Seq[AddressId]] =
-    Key(ChangedAssetBalances, h(height) ++ asset.id.arr, readAddressIds, writeAddressIds)
-
-  def changedBalancesAtPrefix(height: Height): Array[Byte] = KeyTag.ChangedAssetBalances.prefixBytes ++ h(height)
 
   def addressIdOfAlias(alias: Alias): Key[Option[AddressId]] = Key.opt(AddressIdOfAlias, alias.bytes, AddressId.fromByteArray, _.toByteArray)
 
@@ -131,8 +149,8 @@ object Keys {
   val approvedFeatures: Key[Map[Short, Height]]  = Key(ApprovedFeatures, Array.emptyByteArray, readFeatureMap, writeFeatureMap)
   val activatedFeatures: Key[Map[Short, Height]] = Key(ActivatedFeatures, Array.emptyByteArray, readFeatureMap, writeFeatureMap)
 
-  def data(addressId: AddressId, key: String): Key[CurrentData] =
-    Key(Data, addressId.toByteArray ++ key.utf8Bytes, readCurrentData(key), writeCurrentData)
+  def data(addressId: AddressId, key: String, cfh: RDB.DataCurrentHandle): Key[CurrentData] =
+    Key(Data, addressId.toByteArray ++ key.utf8Bytes, readCurrentData(key), writeCurrentData, Some(cfh.handle))
 
   // Height first: the nodes of one height are the keys changed at it, so rollback and cleanup iterate them by prefix
   def dataAt(addressId: AddressId, key: String, cfh: RDB.DataHistoryHandle)(height: Height): Key[DataNode] =

@@ -8,7 +8,6 @@ import com.wavesplatform.state.{Height, StateSnapshot, TxMeta}
 import com.wavesplatform.transaction.{Asset, CreateAliasTransaction, Transaction, TransactionType}
 import monix.eval.Task
 import monix.reactive.Observable
-import org.rocksdb.RocksDB
 
 import scala.jdk.CollectionConverters.*
 
@@ -46,7 +45,7 @@ package object common {
     }
 
   def balanceDistribution(
-      db: RocksDB,
+      rdb: RDB,
       height: Int,
       after: Option[Address],
       overrides: Map[(Address, Asset), Long],
@@ -54,14 +53,16 @@ package object common {
       addressId: Array[Byte] => AddressId,
       asset: Asset
   ): Observable[(Address, Long)] =
-    db.resourceObservable
+    rdb.db.resourceObservable
       .flatMap { resource =>
-        resource.fullIterator.seek(
-          globalPrefix ++ after
-            .flatMap(address => resource.get(Keys.addressId(address)))
-            .fold(Array.emptyByteArray)(id => Longs.toByteArray(id.toLong + 1))
+        val cursor = after.flatMap(address => resource.get(Keys.addressId(address)))
+        resource.fullIterator.seek(globalPrefix ++ cursor.fold(Array.emptyByteArray)(id => Longs.toByteArray(id.toLong + 1)))
+        val pending = overrides.filter { case ((address, a), _) =>
+          a == asset && cursor.forall(id => resource.get(Keys.addressId(address)).forall(_.toLong > id.toLong))
+        }
+        Observable.fromIterator(
+          Task(new BalanceIterator(resource, rdb.assetHistoryHandle, globalPrefix, addressId, asset, height, pending).asScala.filter(_._2 > 0))
         )
-        Observable.fromIterator(Task(new BalanceIterator(resource, globalPrefix, addressId, asset, height, overrides).asScala.filter(_._2 > 0)))
       }
 
   def aliasesOfAddress(

@@ -18,8 +18,9 @@ class TruncateColumnFamilySpec extends FreeSpec with DBCacheSettings {
   }
 
   private def handleOf(rdb: RDB, cfName: String): ColumnFamilyHandle = cfName match {
-    case RDB.TxSnapshotCF => rdb.txSnapshotHandle.handle
-    case RDB.ApiCF        => rdb.apiHandle.handle
+    case RDB.TxSnapshotCF    => rdb.txSnapshotHandle.handle
+    case RDB.ApiCF           => rdb.apiHandle.handle
+    case RDB.InvokeResultsCF => rdb.invokeResultsHandle.handle
   }
 
   private def put(rdb: RDB, handle: ColumnFamilyHandle, count: Int): Unit =
@@ -41,6 +42,9 @@ class TruncateColumnFamilySpec extends FreeSpec with DBCacheSettings {
       Using.resource(RDB.open(settings)) { rdb =>
         put(rdb, rdb.db.getDefaultColumnFamily, 10)
         put(rdb, rdb.txHandle.handle, 10)
+        put(rdb, rdb.dataCurrentHandle.handle, 10)
+        put(rdb, rdb.orderHistoryHandle.handle, 10)
+        put(rdb, rdb.assetHistoryHandle.handle, 10)
         RDB.NonEssentialColumnFamilies.foreach(name => put(rdb, handleOf(rdb, name), 10))
       }
 
@@ -50,6 +54,9 @@ class TruncateColumnFamilySpec extends FreeSpec with DBCacheSettings {
         count(rdb, handleOf(rdb, cfName)) shouldBe 0
         count(rdb, rdb.db.getDefaultColumnFamily) shouldBe 10
         count(rdb, rdb.txHandle.handle) shouldBe 10
+        count(rdb, rdb.dataCurrentHandle.handle) shouldBe 10
+        count(rdb, rdb.orderHistoryHandle.handle) shouldBe 10
+        count(rdb, rdb.assetHistoryHandle.handle) shouldBe 10
         RDB.NonEssentialColumnFamilies.filterNot(_ == cfName).foreach(name => count(rdb, handleOf(rdb, name)) shouldBe 10)
       }
     }

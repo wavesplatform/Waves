@@ -63,6 +63,9 @@ trait WithState extends BeforeAndAfterAll with ClosesAfterRun with DBCacheSettin
       rdb.apiHandle.handle,
       rdb.dataHistoryHandle.handle,
       rdb.invokeResultsHandle.handle,
+      rdb.dataCurrentHandle.handle,
+      rdb.assetHistoryHandle.handle,
+      rdb.orderHistoryHandle.handle,
       rdb.byHeightHandle.handle
     ).foreach { cf =>
       rw.iterateOver(Array.emptyByteArray, Some(cf))(e => rw.delete(cf, e.getKey))
@@ -445,6 +448,9 @@ trait WithDomain extends WithState { suite: Suite =>
           rdb.dataHistoryHandle,
           rdb.invokeResultsHandle,
           rdb.byHeightHandle,
+          rdb.dataCurrentHandle,
+          rdb.assetHistoryHandle,
+          rdb.orderHistoryHandle,
           Seq.empty
         )
         domain = Domain(wrappedRdb, bcu, blockchain, settings, time)

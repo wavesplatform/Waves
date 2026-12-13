@@ -26,6 +26,80 @@ import org.rocksdb.{ReadOptions, RocksIterator}
 import scala.util.{Random, Using}
 
 class RocksDBWriterSpec extends FreeSpec with WithDomain {
+  "order fills archive the previous version only when replaced and survive rollback" in
+    withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
+      import com.wavesplatform.transaction.Asset.Waves
+      import com.wavesplatform.transaction.assets.exchange.OrderType
+
+      val issue = TxHelpers.issue(amount = 100, decimals = 8)
+      d.appendBlock(issue)
+      def order(side: OrderType) = TxHelpers.order(side, issue.asset, Waves, amount = 5, price = 1.waves, fee = 5)
+      val buy = order(OrderType.BUY)
+      val sell = order(OrderType.SELL)
+      def fill = TxHelpers.exchange(buy, sell, price = 1.waves)
+      val current = Keys.filledVolumeAndFee(buy.id())
+      def archive(h: Int) = Keys.previousOrderFill(buy.id(), H(h), d.rdb.orderHistoryHandle)
+
+      d.appendBlock(fill, fill)
+      d.appendBlock(fill)
+      d.rdb.db.get(current) shouldBe CurrentVolumeAndFee(2, 2, H(3), H(0))
+      d.rdb.db.get(archive(3)) shouldBe None
+      d.appendBlock(fill)
+      d.appendBlock()
+      d.rdb.db.get(archive(4)) shouldBe Some(VolumeAndFeeNode(2, 2, H(0)))
+      d.rdb.db.get(archive(5)) shouldBe Some(VolumeAndFeeNode(3, 3, H(3)))
+      d.rollbackTo(3)
+      d.rdb.db.get(current) shouldBe CurrentVolumeAndFee(2, 2, H(3), H(0))
+      d.rdb.db.get(archive(4)) shouldBe None
+      d.rdb.db.get(archive(5)) shouldBe None
+      d.rollbackTo(2)
+      d.rdb.db.has(current) shouldBe false
+    }
+
+  "historical distribution includes former holders and rollback removes new holders" in
+    withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
+      import monix.execution.Scheduler.Implicits.global
+      val issuer = TxHelpers.defaultSigner.toAddress
+      val recipient = TxHelpers.secondAddress
+      val issue = TxHelpers.issue(amount = 100)
+      d.appendBlock(issue)
+      d.appendBlock(TxHelpers.transfer(amount = 40, asset = issue.asset))
+      d.appendBlock(TxHelpers.transfer(amount = 60, asset = issue.asset))
+      d.appendBlock()
+      def distribution(h: Int, after: Option[Address] = None) =
+        d.assetsApi.assetDistribution(issue.asset, h, after).toListL.runSyncUnsafe().toMap
+
+      distribution(2) shouldBe Map(issuer -> 100L)
+      distribution(3) shouldBe Map(issuer -> 60L, recipient -> 40L)
+      distribution(3, Some(issuer)) shouldBe Map(recipient -> 40L)
+      distribution(4) shouldBe Map(recipient -> 100L)
+      val aid = getAddressId(d, recipient)
+      d.rdb.db.has(Keys.assetHolder(issue.asset, aid)) shouldBe true
+      d.rollbackTo(2)
+      d.rdb.db.has(Keys.assetHolder(issue.asset, aid)) shouldBe false
+      d.rdb.db.has(Keys.assetBalanceAt(aid, issue.asset, H(3), d.rdb.assetHistoryHandle)) shouldBe false
+      distribution(2) shouldBe Map(issuer -> 100L)
+    }
+
+  "account data streams and point reads use data-current after rollback" in
+    withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
+      import com.wavesplatform.state.IntegerDataEntry
+      import monix.execution.Scheduler.Implicits.global
+      val signer = TxHelpers.defaultSigner
+      val address = signer.toAddress
+      def write(n: Long) = TxHelpers.data(signer, Seq(IntegerDataEntry("counter", n)))
+      d.appendBlock(write(1))
+      d.appendBlock(write(2))
+      d.appendBlock()
+      val key = Keys.data(getAddressId(d, address), "counter", d.rdb.dataCurrentHandle)
+      d.rdb.db.get(key.keyBytes) shouldBe null
+      d.rdb.db.get(key).entry shouldBe IntegerDataEntry("counter", 2)
+      d.rollbackTo(2)
+      d.rocksDBWriter.hasData(address) shouldBe true
+      d.rdb.db.get(key).entry shouldBe IntegerDataEntry("counter", 1)
+      d.accountsApi.dataStream(address, None).toListL.runSyncUnsafe() shouldBe List(IntegerDataEntry("counter", 1))
+    }
+
   "balanceSnapshots" - {
     "follow appends and rollbacks" in withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
       val recipient = TxHelpers.secondAddress
@@ -397,7 +471,6 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
   }
 
   private val HistoricalKeyTags = Seq(
-    KeyTag.ChangedAssetBalances,
     KeyTag.ChangedWavesBalances,
     KeyTag.WavesBalanceHistory,
     KeyTag.AssetBalanceHistory,
@@ -429,7 +502,12 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
     val addressIds = addresses.map(getAddressId(d, _))
     HistoricalKeyTags.foreach { keyTag =>
       withClue(s"$keyTag:") {
-        d.rdb.db.iterateOver(keyTag) { e =>
+        val cf = keyTag match {
+          case KeyTag.AssetBalanceHistory => Some(d.rdb.assetHistoryHandle.handle)
+          case KeyTag.DataHistory         => Some(d.rdb.dataHistoryHandle.handle)
+          case _                          => None
+        }
+        d.rdb.db.iterateOver(keyTag, cf) { e =>
           val (affectedHeight, affectedAddressIds) = getHeightAndAddressIds(keyTag, e)
           if (affectedAddressIds.exists(addressIds.contains)) {
             withClue(s"$addresses: ") {
@@ -443,13 +521,16 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
 
   private def getHeightAndAddressIds(tag: KeyTag, bytes: DBEntry): (Int, Seq[AddressId]) = {
     val (heightBytes, addresses) = tag match {
-      case KeyTag.ChangedAddresses | KeyTag.ChangedAssetBalances | KeyTag.ChangedWavesBalances =>
+      case KeyTag.ChangedAddresses | KeyTag.ChangedWavesBalances =>
         (
           bytes.getKey.drop(Shorts.BYTES),
           readAddressIds(bytes.getValue)
         )
 
-      case KeyTag.WavesBalanceHistory | KeyTag.AssetBalanceHistory =>
+      case KeyTag.AssetBalanceHistory =>
+        (bytes.getKey.drop(Shorts.BYTES), Seq(AddressId.fromByteArray(bytes.getKey.takeRight(Longs.BYTES))))
+
+      case KeyTag.WavesBalanceHistory =>
         (
           bytes.getKey.takeRight(Ints.BYTES),
           Seq(AddressId.fromByteArray(bytes.getKey.dropRight(Ints.BYTES).takeRight(Longs.BYTES)))

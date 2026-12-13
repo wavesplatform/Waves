@@ -157,22 +157,20 @@ object Explorer extends ScorexLogging {
         case "O" =>
           def loadVfHistory(orderId: ByteStr): Seq[(Height, Long, Long)] = {
             @tailrec
-            def getPrevVfs(height: Height, acc: Seq[(Height, Long, Long)]): Seq[(Height, Long, Long)] = {
-              if (height > Height(0)) {
-                val vf = rdb.db.get(Keys.filledVolumeAndFeeAt(orderId, height))
-                getPrevVfs(vf.prevHeight, (height, vf.volume, vf.fee) +: acc)
-              } else acc
+            def loop(current: CurrentVolumeAndFee, acc: List[(Height, Long, Long)]): Seq[(Height, Long, Long)] = {
+              val next = (current.height, current.volume, current.fee) :: acc
+              if (current.prevHeight == Height(0)) next.reverse
+              else {
+                val prev = rdb.db.get(Keys.previousOrderFill(orderId, current.height, rdb.orderHistoryHandle)).get
+                loop(CurrentVolumeAndFee(prev.volume, prev.fee, current.prevHeight, prev.prevHeight), next)
+              }
             }
-
-            val currentVf = rdb.db.get(Keys.filledVolumeAndFee(orderId))
-            (currentVf.height, currentVf.volume, currentVf.fee) +: getPrevVfs(currentVf.prevHeight, Seq.empty).reverse
+            loop(rdb.db.get(Keys.filledVolumeAndFee(orderId)), Nil)
           }
 
           val orderId = Base58.tryDecodeWithLimit(argument(1, "order id")).toOption.map(ByteStr.apply)
           if (orderId.isDefined) {
-            val kVolumeAndFee = Keys.filledVolumeAndFeeAt(orderId.get, Height(blockchainHeight))
-            val bytes1        = rdb.db.get(kVolumeAndFee.keyBytes)
-            val v             = kVolumeAndFee.parse(bytes1)
+            val v = rdb.db.get(Keys.filledVolumeAndFee(orderId.get))
             log.info(s"OrderId = ${Base58.encode(orderId.get.arr)}: Volume = ${v.volume}, Fee = ${v.fee}")
 
             val vfHistory  = loadVfHistory(orderId.get)
@@ -223,8 +221,9 @@ object Explorer extends ScorexLogging {
           val addressId = ai.parse(rdb.db.get(ai.keyBytes)).get
           log.info(s"Address ID = $addressId")
 
-          loadBalanceHistory(Keys.assetBalance(addressId, asset), Keys.assetBalanceAt(addressId, asset, _)).foreach { case (h, balance) =>
-            log.info(s"h = $h: balance = $balance")
+          loadBalanceHistory(Keys.assetBalance(addressId, asset), Keys.assetBalanceAt(addressId, asset, _, rdb.assetHistoryHandle)).foreach {
+            case (h, balance) =>
+              log.info(s"h = $h: balance = $balance")
           }
 
         case "S" =>
@@ -239,6 +238,9 @@ object Explorer extends ScorexLogging {
             "api"               -> rdb.apiHandle.handle,
             RDB.DataHistoryCF   -> rdb.dataHistoryHandle.handle,
             RDB.InvokeResultsCF -> rdb.invokeResultsHandle.handle,
+            RDB.DataCurrentCF   -> rdb.dataCurrentHandle.handle,
+            RDB.AssetHistoryCF  -> rdb.assetHistoryHandle.handle,
+            RDB.OrderHistoryCF  -> rdb.orderHistoryHandle.handle,
             RDB.ByHeightCF      -> rdb.byHeightHandle.handle
           ).foreach { (cfName, cf) =>
             Using.Manager { use =>
@@ -290,7 +292,7 @@ object Explorer extends ScorexLogging {
         case "OC" =>
           log.info("Counting orders")
           var counter = 0L
-          rdb.db.iterateOver(KeyTag.FilledVolumeAndFeeHistory) { _ =>
+          rdb.db.iterateOver(KeyTag.FilledVolumeAndFee) { _ =>
             counter += 1
           }
           log.info(s"Found $counter orders")
@@ -413,7 +415,7 @@ object Explorer extends ScorexLogging {
           log.info(s"Loading address ID for $address")
           val addressId = rdb.db.get(Keys.addressId(address)).get
           log.info(s"Collecting data history for key $key on $address ($addressId)")
-          val currentEntry = rdb.db.get(Keys.data(addressId, key))
+          val currentEntry = rdb.db.get(Keys.data(addressId, key, rdb.dataCurrentHandle))
           log.info(s"Current entry: $currentEntry")
           val problematicEntry = rdb.db.get(Keys.dataAt(addressId, key, rdb.dataHistoryHandle)(requestedHeight))
           log.info(s"Entry at $requestedHeight: $problematicEntry")
@@ -440,31 +442,22 @@ object Explorer extends ScorexLogging {
           log.info(s"Checked $nodeCount nodes")
         case "ABHC" =>
           log.info("Looking for asset balance history corruptions")
-          var thisAddressId = 0L
-          var prevHeight    = Height(0)
-          var key           = IssuedAsset(ByteStr(new Array[Byte](32)))
-          var addressCount  = 0
-          rdb.db.iterateOver(KeyTag.AssetBalanceHistory.prefixBytes, None) { e =>
-            val addressIdFromKey = Longs.fromByteArray(e.getKey.slice(34, 42))
-            val heightFromKey    = Height(Ints.fromByteArray(e.getKey.takeRight(4)))
-            val keyFromKey       = IssuedAsset(ByteStr(e.getKey.slice(2, 34)))
-            if (keyFromKey != key) {
-              thisAddressId = addressIdFromKey
-              key = keyFromKey
-              addressCount += 1
-            } else if (thisAddressId != addressIdFromKey) {
-              thisAddressId = addressIdFromKey
-            } else {
-              val node = readBalanceNode(e.getValue)
-              if (node.prevHeight != prevHeight) {
-                val address = rdb.db.get(Keys.idToAddress(AddressId(thisAddressId)))
-                log.warn(s"$key/$address@$heightFromKey: node.prevHeight=${node.prevHeight}, actual=$prevHeight")
-
-              }
+          var count = 0L
+          rdb.db.iterateOver(KeyTag.AssetHolder) { e =>
+            val aid   = AddressId.fromByteArray(e.getKey.takeRight(Longs.BYTES))
+            val asset = IssuedAsset(ByteStr(e.getKey.drop(Shorts.BYTES).dropRight(Longs.BYTES)))
+            var h     = rdb.db.get(Keys.assetBalance(aid, asset)).height
+            while (h > Height(0)) {
+              val key  = Keys.assetBalanceAt(aid, asset, h, rdb.assetHistoryHandle)
+              val node = rdb.db.get(key)
+              if ((node eq BalanceNode.Empty) || node.prevHeight >= h) {
+                log.warn(s"Missing or invalid asset history for $asset/$aid at $h")
+                h = Height(0)
+              } else h = node.prevHeight
+              count += 1
             }
-            prevHeight = heightFromKey
           }
-          log.info(s"Checked $addressCount assets")
+          log.info(s"Checked $count nodes")
         case "BHC" =>
           log.info("Looking for balance history corruptions")
           var thisAddressId = 0L
