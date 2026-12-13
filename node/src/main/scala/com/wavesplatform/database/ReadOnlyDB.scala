@@ -23,9 +23,6 @@ class ReadOnlyDB(db: RocksDB, readOptions: ReadOptions) {
   def multiGetOpt[V](keys: collection.IndexedSeq[Key[Option[V]]], valBufSizes: collection.IndexedSeq[Int]): Seq[Option[V]] =
     db.multiGetOpt(readOptions, keys, valBufSizes)
 
-  def multiGetInts(keys: collection.IndexedSeq[Key[Int]]): Seq[Option[Int]] =
-    db.multiGetInts(readOptions, keys)
-
   def has[V](key: Key[V]): Boolean = {
     val bytes = db.get(key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily), readOptions, key.keyBytes)
     RocksDBStats.read.recordTagged(key, bytes)

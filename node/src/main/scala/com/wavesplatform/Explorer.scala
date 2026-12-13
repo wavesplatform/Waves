@@ -300,8 +300,8 @@ object Explorer extends ScorexLogging {
           val addressCount = rdb.db.get(Keys.lastAddressId).get.toInt
           log.info(s"Processing $addressCount addresses")
           val txCounts = new Array[Int](addressCount + 1)
-          rdb.db.iterateOver(KeyTag.AddressTransactionHeightTypeAndNums) { e =>
-            txCounts(Longs.fromByteArray(e.getKey.slice(2, 10)).toInt) += readTransactionHNSeqAndType(e.getValue)._2.size
+          rdb.db.iterateOver(KeyTag.AddressTransactionHeightTypeAndNums, Some(rdb.apiHandle.handle)) { e =>
+            txCounts(Longs.fromByteArray(e.getKey.slice(2, 10)).toInt) += readTransactionHNSeqAndType(e.getValue).size
           }
           log.info("Sorting result")
           txCounts.zipWithIndex.sorted.takeRight(100).foreach { case (count, id) =>

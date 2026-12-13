@@ -187,25 +187,19 @@ object Keys {
       Some(cfHandle.handle)
     )
 
-  def addressTransactionSeqNr(addressId: AddressId, cfh: RDB.ApiHandle): Key[Int] =
-    bytesSeqNr(AddressTransactionSeqNr, addressId.toByteArray, cfh = Some(cfh.handle))
-
-  def addressTransactionHN(addressId: AddressId, seqNr: Int, cfh: RDB.ApiHandle): Key[Option[(Height, Seq[(Byte, TxNum, Int)])]] =
+  def addressTransactionHN(addressId: AddressId, height: Height, cfh: RDB.ApiHandle): Key[Option[Seq[(Byte, TxNum, Int)]]] =
     Key.opt(
       AddressTransactionHeightTypeAndNums,
-      intBytes(addressId.toByteArray, seqNr),
+      hAddr(height, addressId),
       readTransactionHNSeqAndType,
       writeTransactionHNSeqAndType,
       Some(cfh.handle)
     )
 
-  def addressLeaseSeqNr(addressId: AddressId, cfh: RDB.ApiHandle): Key[Int] =
-    bytesSeqNr(AddressLeaseInfoSeqNr, addressId.toByteArray, cfh = Some(cfh.handle))
-
-  def addressLeaseSeq(addressId: AddressId, seqNr: Int, cfh: RDB.ApiHandle): Key[Option[Seq[ByteStr]]] =
+  def addressLeaseSeq(addressId: AddressId, height: Height, cfh: RDB.ApiHandle): Key[Option[Seq[ByteStr]]] =
     Key.opt(
       AddressLeaseInfoSeq,
-      intBytes(addressId.toByteArray, seqNr),
+      hAddr(height, addressId),
       readLeaseIdSeq,
       writeLeaseIdSeq,
       Some(cfh.handle)
@@ -236,11 +230,8 @@ object Keys {
   def assetStaticInfo(addr: ERC20Address): Key[Option[StaticAssetInfo]] =
     Key.opt(AssetStaticInfo, addr.arr, StaticAssetInfo.parseFrom, _.toByteArray)
 
-  def nftCount(addressId: AddressId, cfh: RDB.ApiHandle): Key[Int] =
-    Key(NftCount, addressId.toByteArray, Option(_).fold(0)(Ints.fromByteArray), Ints.toByteArray, Some(cfh.handle))
-
-  def nftAt(addressId: AddressId, index: Int, assetId: IssuedAsset, cfh: RDB.ApiHandle): Key[Option[Unit]] =
-    Key.opt(NftPossession, addressId.toByteArray ++ Longs.toByteArray(index) ++ assetId.id.arr, _ => (), _ => Array.emptyByteArray, Some(cfh.handle))
+  def nftAt(addressId: AddressId, height: Height, ordinal: Int, assetId: IssuedAsset, cfh: RDB.ApiHandle): Key[Option[Unit]] =
+    Key.opt(NftPossession, intBytes(hAddr(height, addressId), ordinal) ++ assetId.id.arr, _ => (), _ => Array.emptyByteArray, Some(cfh.handle))
 
   def stateHash(height: Height, cfh: RDB.ByHeightHandle): Key[Option[StateHash]] =
     Key.opt(StateHash, h(height), readStateHash, writeStateHash, Some(cfh.handle), heightFirst = true)

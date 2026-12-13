@@ -116,6 +116,8 @@ object RDB extends StrictLogging {
         new ColumnFamilyDescriptor(
           ApiCF.utf8Bytes,
           apiCfOptions.options
+            // Reverse address scans require pinnable memtable values.
+            .setInplaceUpdateSupport(false)
             .setCfPaths(Seq(new DbPath(new File(dbDir, ApiCF).toPath, 0L)).asJava)
         ),
         new ColumnFamilyDescriptor(

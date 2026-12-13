@@ -413,11 +413,8 @@ class RocksDBWriter(
     }
 
     for ((addressId, nftIds) <- updatedNftLists.asMap().asScala) {
-      val kCount           = Keys.nftCount(AddressId(addressId.toLong), rdb.apiHandle)
-      val previousNftCount = rw.get(kCount)
-      rw.put(kCount, previousNftCount + nftIds.size())
       for ((id, idx) <- nftIds.asScala.zipWithIndex) {
-        rw.put(Keys.nftAt(AddressId(addressId.toLong), previousNftCount + idx, id, rdb.apiHandle), Some(()))
+        rw.put(Keys.nftAt(AddressId(addressId.toLong), Height(height), idx, id, rdb.apiHandle), Some(()))
       }
     }
 
@@ -550,8 +547,21 @@ class RocksDBWriter(
       appendBalances(balances, snapshot.assetStatics, rw)
       appendData(newAddresses, data, rw)
 
-      val changedAddresses = (addressTransactions.asScala.keys ++ balances.keys.map(_._1)).toSet
-      rw.put(Keys.changedAddresses(Height(height)), changedAddresses.toSeq)
+      val leaseAddresses = if (dbSettings.storeLeaseStatesByAddress && snapshot.newLeases.nonEmpty) {
+        val addressIdWithLeaseIds =
+          for {
+            (leaseId, details) <- snapshot.newLeases.toSeq if !snapshot.cancelledLeases.contains(leaseId)
+            address            <- Seq(details.recipientAddress, details.sender.toAddress)
+          } yield addressIdWithFallback(address, newAddresses) -> leaseId
+        val byAddress = addressIdWithLeaseIds.groupMap(_._1)(_._2)
+        byAddress.foreach { case (addressId, leaseIds) =>
+          rw.put(Keys.addressLeaseSeq(addressId, h, rdb.apiHandle), Some(leaseIds))
+        }
+        byAddress.keySet
+      } else Set.empty[AddressId]
+
+      val changedAddresses = (addressTransactions.asScala.keys ++ balances.keys.map(_._1) ++ leaseAddresses).toSet
+      rw.put(Keys.changedAddresses(h), changedAddresses.toSeq)
 
       // leases
       for ((addressId, (currentLeaseBalance, leaseBalanceNode)) <- leaseBalances) {
@@ -651,40 +661,13 @@ class RocksDBWriter(
         }.toMap
 
       if (dbSettings.storeTransactionsByAddress) {
-        val addressTxs = addressTransactions.asScala.toSeq.map { case (aid, txIds) =>
-          (aid, txIds, Keys.addressTransactionSeqNr(aid, rdb.apiHandle))
+        addressTransactions.asScala.foreach { case (addressId, txIds) =>
+          val txTypeNumSeq = txIds.asScala.map { txId =>
+            val (num, tx, size) = transactionsWithSize(txId)
+            (tx.tpe.id.toByte, num, size)
+          }.toSeq
+          rw.put(Keys.addressTransactionHN(addressId, h, rdb.apiHandle), Some(txTypeNumSeq.sortBy(-_._2)))
         }
-        rw.multiGetInts(addressTxs.view.map(_._3).toVector)
-          .zip(addressTxs)
-          .foreach { case (prevSeqNr, (addressId, txIds, txSeqNrKey)) =>
-            val nextSeqNr = prevSeqNr.getOrElse(0) + 1
-            val txTypeNumSeq = txIds.asScala.map { txId =>
-              val (num, tx, size) = transactionsWithSize(txId)
-              (tx.tpe.id.toByte, num, size)
-            }.toSeq
-            rw.put(Keys.addressTransactionHN(addressId, nextSeqNr, rdb.apiHandle), Some((h, txTypeNumSeq.sortBy(-_._2))))
-            rw.put(txSeqNrKey, nextSeqNr)
-          }
-      }
-
-      if (dbSettings.storeLeaseStatesByAddress) {
-        val addressIdWithLeaseIds =
-          for {
-            (leaseId, details) <- snapshot.newLeases.toSeq if !snapshot.cancelledLeases.contains(leaseId)
-            address            <- Seq(details.recipientAddress, details.sender.toAddress)
-            addressId = this.addressIdWithFallback(address, newAddresses)
-          } yield (addressId, leaseId)
-        val leaseIdsByAddressId = addressIdWithLeaseIds.groupMap { case (addressId, _) =>
-          (addressId, Keys.addressLeaseSeqNr(addressId, rdb.apiHandle))
-        }(_._2).toSeq
-
-        rw.multiGetInts(leaseIdsByAddressId.view.map(_._1._2).toVector)
-          .zip(leaseIdsByAddressId)
-          .foreach { case (prevSeqNr, ((addressId, leaseSeqKey), leaseIds)) =>
-            val nextSeqNr = prevSeqNr.getOrElse(0) + 1
-            rw.put(Keys.addressLeaseSeq(addressId, nextSeqNr, rdb.apiHandle), Some(leaseIds))
-            rw.put(leaseSeqKey, nextSeqNr)
-          }
       }
 
       for ((alias, address) <- snapshot.aliases) {
@@ -1009,30 +992,14 @@ class RocksDBWriter(
             leaseBalanceAtHeightCache.invalidate(HeightAndAddress.of(currentHeight, addressId))
             discardLeaseBalance(address)
 
-            if (dbSettings.storeTransactionsByAddress) {
-              val kTxSeqNr = Keys.addressTransactionSeqNr(addressId, rdb.apiHandle)
-              val txSeqNr  = rw.get(kTxSeqNr)
-              val kTxHNSeq = Keys.addressTransactionHN(addressId, txSeqNr, rdb.apiHandle)
+            if (dbSettings.storeTransactionsByAddress)
+              rw.delete(Keys.addressTransactionHN(addressId, currentHeight, rdb.apiHandle))
 
-              rw.get(kTxHNSeq).collect { case (`currentHeight`, _) =>
-                rw.delete(kTxHNSeq)
-                rw.put(kTxSeqNr, (txSeqNr - 1).max(0))
-              }
-            }
+            if (dbSettings.storeLeaseStatesByAddress)
+              rw.delete(Keys.addressLeaseSeq(addressId, currentHeight, rdb.apiHandle))
 
-            if (dbSettings.storeLeaseStatesByAddress) {
-              val leaseSeqNrKey = Keys.addressLeaseSeqNr(addressId, rdb.apiHandle)
-              val leaseSeqNr    = rw.get(leaseSeqNrKey)
-              val leaseSeqKey   = Keys.addressLeaseSeq(addressId, leaseSeqNr, rdb.apiHandle)
-              rw.get(leaseSeqKey)
-                .flatMap(_.headOption)
-                .flatMap(leaseDetails)
-                .filter(_.height == currentHeight)
-                .foreach { _ =>
-                  rw.delete(leaseSeqKey)
-                  rw.put(leaseSeqNrKey, (leaseSeqNr - 1).max(0))
-                }
-            }
+            val nftPrefix = KeyTag.NftPossession.prefixBytes ++ KeyHelpers.hAddr(currentHeight, addressId)
+            rw.iterateOver(nftPrefix, Some(rdb.apiHandle.handle))(entry => rw.delete(rdb.apiHandle.handle, entry.getKey))
           }
 
           writableDB

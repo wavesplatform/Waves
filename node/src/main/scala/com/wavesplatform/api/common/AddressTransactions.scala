@@ -1,5 +1,6 @@
 package com.wavesplatform.api.common
 
+import com.google.common.primitives.Ints
 import com.google.common.collect.AbstractIterator
 import com.wavesplatform.account.Address
 import com.wavesplatform.api.common.AddressTransactions.TxByAddressIterator.BatchSize
@@ -81,7 +82,7 @@ object AddressTransactions {
       subject,
       sender,
       types,
-      fromId.filter(id => maybeSnapshot.exists(s => !s._2.transactions.contains(id)))
+      fromId.filterNot(id => maybeSnapshot.exists(_._2.transactions.contains(id)))
     )
 
     // TODO: temporary
@@ -143,35 +144,22 @@ object AddressTransactions {
       sender: Option[Address],
       types: Set[Transaction.Type]
   ) extends AbstractIterator[Seq[(TxMeta, Transaction, TxNum)]] {
-    private val seqNr = db.get(Keys.addressTransactionSeqNr(addressId, apiHandle))
-    db.withSafePrefixIterator(_.seekForPrev(Keys.addressTransactionHN(addressId, seqNr, apiHandle).keyBytes))(())
+    db.withSafePrefixIterator(_.seekForPrev(Keys.addressTransactionHN(addressId, maxHeight, apiHandle).keyBytes))(())
 
     final override def computeNext(): Seq[(TxMeta, Transaction, TxNum)] = db.withSafePrefixIterator { dbIterator =>
       val keysBuffer  = new ArrayBuffer[Key[Option[(TxMeta, Transaction)]]]()
       val numsBuffer  = new ArrayBuffer[TxNum]()
       val sizesBuffer = new ArrayBuffer[Int]()
       while (dbIterator.isValid && keysBuffer.length < BatchSize) {
-        val (height, txs) = readTransactionHNSeqAndType(dbIterator.value())
+        val height = Height(Ints.fromByteArray(dbIterator.key().takeRight(Ints.BYTES)))
+        val txs    = readTransactionHNSeqAndType(dbIterator.value())
         dbIterator.prev()
-        if (height > maxHeight) {
-          ()
-        } else if (height == maxHeight) {
-          txs
-            .dropWhile { case (_, txNum, _) => txNum >= maxTxNum }
-            .foreach { case (tp, txNum, size) =>
-              if (types.isEmpty || types(TransactionType.fromId(tp))) {
-                keysBuffer.addOne(Keys.transactionAt(height, txNum, txHandle))
-                numsBuffer.addOne(txNum)
-                sizesBuffer.addOne(size)
-              }
-            }
-        } else {
-          txs.foreach { case (tp, txNum, size) =>
-            if (types.isEmpty || types(TransactionType.fromId(tp))) {
-              keysBuffer.addOne(Keys.transactionAt(height, txNum, txHandle))
-              numsBuffer.addOne(txNum)
-              sizesBuffer.addOne(size)
-            }
+        val page = if (height == maxHeight) txs.dropWhile(_._2 >= maxTxNum) else txs
+        page.foreach { case (tp, txNum, size) =>
+          if (types.isEmpty || types(TransactionType.fromId(tp))) {
+            keysBuffer.addOne(Keys.transactionAt(height, txNum, txHandle))
+            numsBuffer.addOne(txNum)
+            sizesBuffer.addOne(size)
           }
         }
       }

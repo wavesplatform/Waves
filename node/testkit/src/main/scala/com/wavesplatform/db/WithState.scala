@@ -1,13 +1,12 @@
 package com.wavesplatform.db
 
 import cats.syntax.traverse.*
-import com.google.common.primitives.Shorts
 import com.wavesplatform.account.{Address, KeyPair}
 import com.wavesplatform.block.Block
 import com.wavesplatform.block.Block.{GenesisBlockVersion, GenesisGenerationSignature, GenesisGenerator, GenesisReference}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
-import com.wavesplatform.database.{KeyTag, RDB, RocksDBWriter, TestStorageFactory, loadActiveLeases}
+import com.wavesplatform.database.{DBExt, RDB, RocksDBWriter, TestStorageFactory, loadActiveLeases}
 import com.wavesplatform.db.WithState.AddrWithBalance
 import com.wavesplatform.events.BlockchainUpdateTriggers
 import com.wavesplatform.features.BlockchainFeatures
@@ -54,8 +53,21 @@ trait WithState extends BeforeAndAfterAll with ClosesAfterRun with DBCacheSettin
 
   override protected def closeAfterRun(): Unit = TestHelpers.closeAll(() => super.closeAfterRun(), () => tempRdb.close())
 
-  private val MaxKey = Shorts.toByteArray(KeyTag.values.length.toShort)
-  private val MinKey = new Array[Byte](2)
+  // In-place memtable updates can reuse a value hidden by a range tombstone in the next test.
+  private def clearState(): Unit = rdb.db.readWrite { rw =>
+    Seq(
+      rdb.db.getDefaultColumnFamily,
+      rdb.txHandle.handle,
+      rdb.txMetaHandle.handle,
+      rdb.txSnapshotHandle.handle,
+      rdb.apiHandle.handle,
+      rdb.dataHistoryHandle.handle,
+      rdb.invokeResultsHandle.handle,
+      rdb.byHeightHandle.handle
+    ).foreach { cf =>
+      rw.iterateOver(Array.emptyByteArray, Some(cf))(e => rw.delete(cf, e.getKey))
+    }
+  }
 
   protected def tempDb[A](f: RDB => A): A =
     Using.resource(TempRDB(s"rocks-temp-tmp-${getClass.getSimpleName}", dbSettings))(db => f(db.rdb))
@@ -69,11 +81,7 @@ trait WithState extends BeforeAndAfterAll with ClosesAfterRun with DBCacheSettin
         ignoreBlockchainUpdateTriggers
       )
       Using.resource(rdw)(test)
-    } finally {
-      Seq(rdb.db.getDefaultColumnFamily, rdb.txHandle.handle, rdb.txMetaHandle.handle, rdb.apiHandle.handle).foreach { cfh =>
-        rdb.db.deleteRange(cfh, MinKey, MaxKey)
-      }
-    }
+    } finally clearState()
   }
 
   protected def withRocksDBWriter[A](bs: BlockchainSettings)(test: RocksDBWriter => A): A =
@@ -91,11 +99,7 @@ trait WithState extends BeforeAndAfterAll with ClosesAfterRun with DBCacheSettin
         ignoreBlockchainUpdateTriggers
       )
       Using.resource(rdw)(test(bcu, _))
-    } finally {
-      Seq(rdb.db.getDefaultColumnFamily, rdb.txHandle.handle, rdb.txMetaHandle.handle).foreach { cfh =>
-        rdb.db.deleteRange(cfh, MinKey, MaxKey)
-      }
-    }
+    } finally clearState()
   }
 
   protected def withTestState[A](bs: BlockchainSettings)(test: (BlockchainUpdaterImpl, RocksDBWriter) => A): A =

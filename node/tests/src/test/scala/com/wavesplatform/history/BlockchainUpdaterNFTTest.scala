@@ -104,6 +104,38 @@ class BlockchainUpdaterNFTTest extends PropSpec with DomainScenarioDrivenPropert
     }
   }
 
+  property("rollback removes only NFT entries first acquired in the discarded block") {
+    import DomainPresets.*
+    import com.wavesplatform.database.DBExt
+    val issuer = TxHelpers.signer(1005)
+    withDomain(RideV4.addFeatures(BlockchainFeatures.ReduceNFTFee), Seq(issuer -> 10.waves)) { d =>
+      def issue(name: String) = TxHelpers.issue(issuer, 1, 0, name, "", 0.001.waves, reissuable = false)
+      val first = issue("AAAA")
+      val next  = Seq(issue("BBBB"), issue("CCCC"))
+      d.appendBlock(first)
+      d.appendBlock(next*)
+      d.appendBlock()
+
+      def persisted = d.rdb.db.readOnly { ro =>
+        val addressId = ro.get(Keys.addressId(issuer.toAddress)).get
+        val ids       = Seq.newBuilder[ByteStr]
+        ro.iterateOver(KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray, Some(d.rdb.apiHandle.handle)) { e =>
+          ids += ByteStr(e.getKey.takeRight(32))
+        }
+        ids.result()
+      }
+
+      val before = persisted
+      before.head shouldBe first.id()
+      before.tail should contain theSameElementsAs next.map(_.id())
+      d.rollbackTo(2)
+      persisted shouldBe Seq(first.id())
+      d.appendBlock(next*)
+      d.appendBlock()
+      persisted shouldBe before
+    }
+  }
+
   property("liquid block test") {
     val sender    = TxHelpers.signer(1004)
     val issuer    = TxHelpers.signer(1005)

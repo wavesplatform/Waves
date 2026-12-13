@@ -239,30 +239,19 @@ package object database {
 
   def readBlockMeta(bs: Array[Byte]): pb.BlockMeta = pb.BlockMeta.parseFrom(bs)
 
-  def readTransactionHNSeqAndType(bs: Array[Byte]): (Height, Seq[(Byte, TxNum, Int)]) = {
-    val ndi          = newDataInput(bs)
-    val height       = Height(ndi.readInt())
-    val numSeqLength = ndi.readInt()
-
-    (
-      height,
-      List.fill(numSeqLength) {
-        val tp   = ndi.readByte()
-        val num  = TxNum(ndi.readShort())
-        val size = ndi.readInt()
-        (tp, num, size)
-      }
-    )
+  def readTransactionHNSeqAndType(bs: Array[Byte]): Seq[(Byte, TxNum, Int)] = {
+    val ndi = newDataInput(bs)
+    List.fill(ndi.readInt()) {
+      val tp   = ndi.readByte()
+      val num  = TxNum(ndi.readShort())
+      val size = ndi.readInt()
+      (tp, num, size)
+    }
   }
 
-  def writeTransactionHNSeqAndType(v: (Height, Seq[(Byte, TxNum, Int)])): Array[Byte] = {
-    val (height, numSeq) = v
-    val numSeqLength     = numSeq.length
-
-    val outputLength = 4 + 4 + numSeqLength * (1 + 2 + 4)
-    val ndo          = newDataOutput(outputLength)
-
-    ndo.writeInt(height.toInt)
+  def writeTransactionHNSeqAndType(numSeq: Seq[(Byte, TxNum, Int)]): Array[Byte] = {
+    val numSeqLength = numSeq.length
+    val ndo          = newDataOutput(4 + numSeqLength * (1 + 2 + 4))
     ndo.writeInt(numSeqLength)
     numSeq.foreach { case (tp, num, size) =>
       ndo.writeByte(tp)
@@ -408,13 +397,6 @@ package object database {
       b
     }
 
-  def getKeyBuffers(keys: collection.IndexedSeq[Array[Byte]]): collection.IndexedSeq[ByteBuffer] =
-    keys.map { k =>
-      val b = Util.getTemporaryDirectBuffer(k.length)
-      b.put(k).flip()
-      b
-    }
-
   def getValueBuffers(amount: Int, bufferSize: Int): IndexedSeq[ByteBuffer] =
     IndexedSeq
       .fill(amount) {
@@ -503,28 +485,6 @@ package object database {
             value.value.get(arr)
             Util.releaseTemporaryDirectBuffer(value.value)
             Some(parser.parse(arr))
-          } else None
-        }
-        .toSeq
-
-      keyBufs.foreach(Util.releaseTemporaryDirectBuffer)
-      result
-    }
-
-    def multiGetInts(readOptions: ReadOptions, keys: collection.IndexedSeq[Key[Int]]): Seq[Option[Int]] = {
-      val keyBytes = keys.map(_.keyBytes)
-      val keyBufs  = getKeyBuffers(keyBytes)
-      val valBufs  = getValueBuffers(keyBytes.size, 4)
-
-      val cfhs = keys.map(_.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily)).asJava
-      val result = db
-        .multiGetByteBuffers(readOptions, cfhs, keyBufs.asJava, valBufs.asJava)
-        .asScala
-        .map { value =>
-          if (value.status.getCode == Status.Code.Ok) {
-            val h = Some(value.value.getInt)
-            Util.releaseTemporaryDirectBuffer(value.value)
-            h
           } else None
         }
         .toSeq

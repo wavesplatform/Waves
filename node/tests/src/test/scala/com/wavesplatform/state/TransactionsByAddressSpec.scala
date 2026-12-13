@@ -15,12 +15,14 @@ import com.wavesplatform.test.FreeSpec
 import com.wavesplatform.transaction.TxHelpers.{defaultAddress, issue, secondSigner}
 import com.wavesplatform.transaction.transfer.TransferTransaction
 import com.wavesplatform.transaction.{GenesisTransaction, Transaction, TransactionType, TxHelpers, TxVersion}
+import org.rocksdb.FlushOptions
 import org.scalactic.source.Position
 
 import java.util.concurrent.locks.ReentrantLock
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.duration.*
 import scala.concurrent.{Await, Future}
+import scala.util.Using
 
 class TransactionsByAddressSpec extends FreeSpec with BlockGen with WithDomain {
   def transfers(sender: KeyPair, rs: AddressOrAlias, amount: Long): Seq[TransferTransaction] =
@@ -112,6 +114,26 @@ class TransactionsByAddressSpec extends FreeSpec with BlockGen with WithDomain {
     }
     "all transactions" in test { (sender, blocks, d) =>
       collectTransactions(sender, blocks) shouldEqual d.addressTransactions(sender).map { case (h, tx) => h -> tx.id() }
+    }
+    "seeks across gaps in persisted history and excludes the cursor within a block" in {
+      withDomain(RideV5, AddrWithBalance.enoughBalances(secondSigner)) { d =>
+        val first  = TxHelpers.transfer(secondSigner, defaultAddress, 1)
+        val middle = TxHelpers.transfer(secondSigner, defaultAddress, 2)
+        val gap    = TxHelpers.transfer(secondSigner, TxHelpers.address(42), 3)
+        val last   = TxHelpers.transfer(secondSigner, defaultAddress, 4)
+        d.appendBlock(first, middle)
+        d.appendBlock(gap)
+        // Seek back from a memtable into sparse history in an SST.
+        Using.resource(new FlushOptions().setWaitForFlush(true))(d.rdb.db.flush(_, d.rdb.apiHandle.handle))
+        d.appendBlock(last)
+        d.appendBlock()
+
+        def after(tx: Transaction) = d.addressTransactions(defaultAddress, Some(tx.id())).map(_._2.id())
+        after(last) shouldBe Seq(middle.id(), first.id())
+        after(gap) shouldBe Seq(middle.id(), first.id())
+        after(middle) shouldBe Seq(first.id())
+        after(first) shouldBe empty
+      }
     }
     "distinct result avoiding inconsistent state" in {
       val startRead = new ReentrantLock()
