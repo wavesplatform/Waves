@@ -1334,6 +1334,30 @@ object PureContext {
       case xs => notImplemented[Id, EVALUATED]("replaceFirst(str: String, target: String, replacement: String)", xs)
     }
 
+  private def countMatches(str: String, target: String): Int =
+    if (target.isEmpty) str.length + 1
+    else if (target.length == 1) {
+      val c = target.head
+      if (str.indexOf(c) < 0) 0 else str.count(_ == c)
+    } else {
+      var count = 0
+      var index = str.indexOf(target)
+      while (index >= 0) {
+        count += 1
+        index = str.indexOf(target, index + target.length)
+      }
+      count
+    }
+
+  private def replacementByteSize(str: String, target: String, replacement: String, matches: Int, length: Long): Long =
+    if (str.forall(_ < 128) && replacement.forall(_ < 128)) length
+    else {
+      // Keep both boundaries so surrogate pairs form or split exactly as in the full result.
+      val sample = if (replacement.length <= 2) replacement else replacement.take(1) + replacement.takeRight(1)
+      val extra  = replacement.getBytes(UTF_8).length - sample.getBytes(UTF_8).length
+      str.replace(target, sample).getBytes(UTF_8).length + matches.toLong * extra
+    }
+
   lazy val replaceAll: BaseFunction[NoContext] =
     NativeFunction(
       "replaceAll",
@@ -1345,7 +1369,20 @@ object PureContext {
       ("replacement", STRING)
     ) {
       case CONST_STRING(str) :: CONST_STRING(target) :: CONST_STRING(replacement) :: Nil =>
-        CONST_STRING(str.replace(target, replacement))
+        val growth = replacement.length - target.length
+        // Each UTF-16 code unit needs at least one UTF-8 byte. Leave bounded results to CONST_STRING.
+        if (growth <= 0 || str.length + (str.length + 1L) * growth <= DataEntryValueMax)
+          CONST_STRING(str.replace(target, replacement))
+        else {
+          val matches = countMatches(str, target)
+          val length  = str.length + matches.toLong * growth
+          if (matches == 0) CONST_STRING(str)
+          else if (length <= DataEntryValueMax) CONST_STRING(str.replace(target, replacement))
+          else {
+            val size = replacementByteSize(str, target, replacement, matches, length)
+            Left(s"String size=$size exceeds $DataEntryValueMax bytes")
+          }
+        }
       case xs =>
         notImplemented[Id, EVALUATED]("replaceAll(str: String, target: String, replacement: String)", xs)
     }
