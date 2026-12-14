@@ -38,7 +38,7 @@ object Terms {
   case class LET(name: String, var value: EXPR) extends DECLARATION {
     def toStr: Coeval[String] =
       for {
-        e <- value.toStr
+        e <- Coeval.defer(value.toStr)
       } yield "LET(" ++ name ++ "," ++ e ++ ")"
 
     override def deepCopy: Eval[LET] =
@@ -47,7 +47,7 @@ object Terms {
   case class FUNC(name: String, args: List[String], body: EXPR) extends DECLARATION {
     def toStr: Coeval[String] =
       for {
-        e <- body.toStr
+        e <- Coeval.defer(body.toStr)
       } yield "FUNC(" ++ name ++ "," ++ args.toString ++ "," ++ e ++ ")"
 
     def deepCopy: Eval[FUNC] =
@@ -153,7 +153,7 @@ object Terms {
   case class GETTER(var expr: EXPR, field: String) extends EXPR {
     def toStr: Coeval[String] =
       for {
-        e <- expr.toStr
+        e <- Coeval.defer(expr.toStr)
       } yield "GETTER(" ++ e ++ "," ++ field ++ ")"
 
     override def deepCopy: Eval[EXPR] =
@@ -169,7 +169,7 @@ object Terms {
   case class LET_BLOCK(let: LET, var body: EXPR) extends EXPR with BLOCK_DEF {
     def toStr: Coeval[String] =
       for {
-        e <- let.toStr
+        e <- Coeval.defer(let.toStr)
         b <- body.toStr
       } yield "LET_BLOCK(" ++ e ++ "," ++ b ++ ")"
 
@@ -185,7 +185,7 @@ object Terms {
   case class BLOCK(dec: DECLARATION, var body: EXPR) extends EXPR with BLOCK_DEF {
     def toStr: Coeval[String] =
       for {
-        e <- dec.toStr
+        e <- Coeval.defer(dec.toStr)
         b <- body.toStr
       } yield "BLOCK(" ++ e ++ "," ++ b ++ ")"
 
@@ -199,7 +199,7 @@ object Terms {
   case class IF(var cond: EXPR, ifTrue: EXPR, ifFalse: EXPR) extends EXPR {
     def toStr: Coeval[String] =
       for {
-        c <- cond.toStr
+        c <- Coeval.defer(cond.toStr)
         t <- ifTrue.toStr
         f <- ifFalse.toStr
       } yield "IF(" ++ c ++ "," ++ t ++ "," ++ f ++ ")"
@@ -221,7 +221,7 @@ object Terms {
   case class FUNCTION_CALL(function: FunctionHeader, var args: List[EXPR]) extends EXPR {
     def toStr: Coeval[String] =
       for {
-        e <- args.map(_.toStr).sequence[Coeval, String]
+        e <- Coeval.defer(args.map(_.toStr).sequence[Coeval, String])
       } yield "FUNCTION_CALL(" ++ function.toString ++ "," ++ e.toString ++ ")"
 
     override def deepCopy: Eval[EXPR] =
