@@ -4,6 +4,10 @@ purpose: Implementation notes for the blockchain importer (Importer.scala) and t
 
 # Importer
 
+## Reader shutdown
+
+When the target height is already reached, skip the offset scan, input streams and reader thread. The reader's VRF precheck calls `blockchain.hitSource`, which can be inside a native RocksDB read when the appender finishes. Interrupting the reader does not interrupt that read. Keep reader access to blockchain state under `readerLock` so both normal completion and the shutdown hook wait for it before closing RocksDB. Keep blocking input reads and queue writes outside the lock.
+
 ## Measuring an import
 
 A full import takes hours, so measure a slice instead. Import once to a height just before a heavy stretch (`waves import -c <conf> -i <blocks-file> -h <height>`), copy the resulting `data` directory, then time each variant importing from a fresh copy of it to the same height. Testnet 170001 to 200001 holds load-test blocks of up to ~1 MB (6.7M transactions in 30k blocks) and runs in about 4 to 5 minutes. Identical runs differ by up to 5%, so a smaller difference needs repeated runs before it means anything.

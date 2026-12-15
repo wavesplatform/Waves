@@ -193,6 +193,7 @@ object Importer extends ScorexLogging {
   // Set by the shutdown hook: stops the import before the state is closed.
   @volatile private var quit = false
   private val lock           = new Object
+  private val readerLock     = new Object
 
   private type ImportedBlock = (VanillaBlock, Option[BlockSnapshotResponse])
 
@@ -201,22 +202,19 @@ object Importer extends ScorexLogging {
 
   // noinspection UnstableApiUsage
   def startImport(
-      blocksInputStream: BufferedInputStream,
-      snapshotsInputStream: Option[BufferedInputStream],
+      blocksInputStream: => BufferedInputStream,
+      snapshotsInputStream: => Option[BufferedInputStream],
       blockchain: Blockchain,
       appendBlock: AppendBlock,
       importOptions: ImportOptions,
-      skipBlocks: Boolean,
+      skipBlocks: => Boolean,
       appender: Scheduler
   ): Unit = {
     val start   = System.nanoTime()
     var counter = 0
 
     val startHeight   = blockchain.height
-    val blocksToSkip  = if (skipBlocks) startHeight - 1 else 0
     val blocksToApply = importOptions.importHeight - startHeight
-
-    if (blocksToSkip > 0) log.info(s"Skipping $blocksToSkip block(s)")
 
     sys.addShutdownHook {
       import scala.concurrent.duration.*
@@ -226,10 +224,21 @@ object Importer extends ScorexLogging {
       )
     }
 
+    if (blocksToApply <= 0) return
+
+    val blocksToSkip = readerLock.synchronized {
+      if (quit) return
+      if (skipBlocks) startHeight - 1 else 0
+    }
+    if (blocksToSkip > 0) log.info(s"Skipping $blocksToSkip block(s)")
+    val blocks    = blocksInputStream
+    val snapshots = snapshotsInputStream
+    var stopped   = false
+
     // Parsing runs on its own thread so that the appender never waits for the next block.
     val queue = new ArrayBlockingQueue[ReadResult](importOptions.maxQueueSize)
     val reader =
-      new Thread(() => readBlocks(blocksInputStream, snapshotsInputStream, blockchain, startHeight, blocksToSkip, queue), "importer-reader")
+      new Thread(() => readBlocks(blocks, snapshots, blockchain, startHeight, blocksToSkip, queue, stopped), "importer-reader")
     reader.setDaemon(true)
     reader.start()
 
@@ -241,7 +250,7 @@ object Importer extends ScorexLogging {
           case Right(None) => stop = true
           case Right(Some((block, snapshot))) =>
             lock.synchronized {
-              if (blockchain.lastBlockId.contains(block.header.reference)) {
+              if (!quit && blockchain.lastBlockId.contains(block.header.reference)) {
                 ImportProbe.appendBlock(startHeight + counter + 1, block.transactionData.size) {
                   Await.result(appendBlock(block, snapshot).runAsyncLogErr(using appender), Duration.Inf)
                 } match {
@@ -256,7 +265,11 @@ object Importer extends ScorexLogging {
               }
             }
         }
-    } finally reader.interrupt()
+    } finally {
+      // An interrupt cannot cancel a native RocksDB read. Drain only state access, never a blocked input read or queue put.
+      readerLock.synchronized { stopped = true }
+      reader.interrupt()
+    }
   }
 
   /** Verifies block VRF proofs on the signature pool ahead of the appender, which then finds the results in the VRF cache of
@@ -316,7 +329,8 @@ object Importer extends ScorexLogging {
       blockchain: Blockchain,
       startHeight: Int,
       blocksToSkip: Int,
-      queue: ArrayBlockingQueue[ReadResult]
+      queue: ArrayBlockingQueue[ReadResult],
+      stopped: => Boolean
   ): Unit = {
     val lenBlockBytes     = new Array[Byte](Ints.BYTES)
     val lenSnapshotsBytes = if (snapshotsInputStream.isDefined) Some(new Array[Byte](Ints.BYTES)) else None
@@ -354,11 +368,14 @@ object Importer extends ScorexLogging {
             skipped += 1
           } else {
             val height                 = startHeight + enqueued + 1
-            val rideV6                 = blockchain.isFeatureActivated(BlockchainFeatures.RideV6, height)
             val (block, blockSnapshot) = parseRecord(blockBytes, snapshotsBytes, CurrentTS)
 
-            ParSignatureChecker.checkBlockAndTxSignatures(block, blockSnapshot.isEmpty, rideV6)
-            vrfPrecheck.add(block, height)
+            readerLock.synchronized {
+              if (quit || stopped) return false
+              val rideV6 = blockchain.isFeatureActivated(BlockchainFeatures.RideV6, height)
+              ParSignatureChecker.checkBlockAndTxSignatures(block, blockSnapshot.isEmpty, rideV6)
+              vrfPrecheck.add(block, height)
+            }
 
             queue.put(Right(Some(block -> blockSnapshot)))
             enqueued += 1
@@ -454,7 +471,7 @@ object Importer extends ScorexLogging {
       val extensions = initExtensions(settings, blockchainUpdater, scheduler, time, utxPool, rdb)
       checkGenesis(settings, blockchainUpdater, Miner.StrictDisabledMiner)
 
-      val blocksFileOffset = importOptions.format match {
+      lazy val blocksFileOffset = importOptions.format match {
         case Formats.Binary =>
           var blocksOffset = 0L
           rdb.db.iterateOverByHeight(KeyTag.BlockInfoAtHeight, rdb.byHeightHandle) { (height, value) =>
@@ -468,9 +485,14 @@ object Importer extends ScorexLogging {
         case _ => 0
       }
 
-      val blocksInputStream = new BufferedInputStream(initFileStream(importOptions.blockchainFile, blocksFileOffset), 2 * 1024 * 1024)
-      val snapshotsInputStream = importOptions.snapshotsFile.map { file =>
-        val inputStream = new BufferedInputStream(initFileStream(file, 0), 20 * 1024 * 1024)
+      def openInput(file: String, offset: Long, bufferSize: Int): BufferedInputStream = {
+        val stream = new BufferedInputStream(initFileStream(file, offset), bufferSize)
+        sys.addShutdownHook(stream.close())
+        stream
+      }
+
+      def snapshotsInputStream = importOptions.snapshotsFile.map { file =>
+        val inputStream = openInput(file, 0, 20 * 1024 * 1024)
         val sizeBytes   = new Array[Byte](Ints.BYTES)
         (2 to blockchainUpdater.height).foreach { _ =>
           ByteStreams.read(inputStream, sizeBytes, 0, 4)
@@ -481,7 +503,7 @@ object Importer extends ScorexLogging {
       }
 
       sys.addShutdownHook {
-        quit = true
+        readerLock.synchronized { quit = true }
         lock.synchronized {
           if (blockchainUpdater.isFeatureActivated(BlockchainFeatures.NG) && blockchainUpdater.liquidBlockMeta.nonEmpty) {
             // Force store liquid block in rocksdb
@@ -525,12 +547,10 @@ object Importer extends ScorexLogging {
           ImportProbe.unwatch()
           rdb.close()
         }
-        blocksInputStream.close()
-        snapshotsInputStream.foreach(_.close())
       }
 
       startImport(
-        blocksInputStream,
+        openInput(importOptions.blockchainFile, blocksFileOffset, 2 * 1024 * 1024),
         snapshotsInputStream,
         blockchainUpdater,
         extAppender,
