@@ -41,7 +41,7 @@
   },
   "homepage": "https://github.com/wavesplatform/Waves#readme",
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^22.20.5",
     "node-polyfill-webpack-plugin": "^4.1.0",
     "prettier": "3.10.1",
     "typescript": "^5.9.3",

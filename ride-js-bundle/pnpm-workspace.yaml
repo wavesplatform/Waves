@@ -3,3 +3,8 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   # Same-day release; remove after 2026-11-20 09:00 UTC.
   - "@waves/ts-lib-crypto@1.5.3"
+  - elliptic@6.6.2
+  - cross-spawn@7.1.0
+  - node-forge@1.4.4
+  - terser@5.51.3
+  - cross-spawn@7.1.1
