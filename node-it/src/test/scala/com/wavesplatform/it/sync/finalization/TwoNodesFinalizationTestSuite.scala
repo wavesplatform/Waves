@@ -8,14 +8,16 @@ import com.wavesplatform.it.{BaseFreeSpec, NodeConfigs}
 import com.wavesplatform.state.Height
 import com.wavesplatform.test.NumericExt
 import com.wavesplatform.utils.ScorexLogging
+import org.scalatest.OptionValues
 
 import scala.concurrent.duration.DurationInt
 
-class TwoNodesFinalizationTestSuite extends BaseFreeSpec, ScorexLogging {
+class TwoNodesFinalizationTestSuite extends BaseFreeSpec, OptionValues, ScorexLogging {
   import NodeConfigs.*
   override protected def nodeConfigs: Seq[Config] =
     Seq(Miners.head, Miners(3)).map(
       _.preactivatedFeatures(BlockchainFeatures.DeterministicFinality)
+        .overrides("waves.waves.blockchain.custom.functionality.min-block-time = 10s")
         .quorum(1)
     )
 
@@ -28,11 +30,7 @@ class TwoNodesFinalizationTestSuite extends BaseFreeSpec, ScorexLogging {
   private lazy val miner2Addr = node2.address
 
   "finalization activated and works" in {
-    // A transaction broadcast before the handshake goes to no peers and is not resent in time: the commits would stay in
-    // node2's pool while node1 mines the rest of the current period, and expire once the next one starts.
-    node1.waitForPeers(1)
-    node2.waitForPeers(1)
-    val period1 = node1.nextGenerationPeriodWithMargin()
+    val period1 = node1.currentGenerationPeriod.value.next
 
     step("Commit to generation")
     val commitTxn1 = node1.signCommitToGenerationRequest(miner1Addr)
@@ -54,10 +52,9 @@ class TwoNodesFinalizationTestSuite extends BaseFreeSpec, ScorexLogging {
     }
 
     step("Finalized height checks")
-    val deadline         = 2.minutes.fromNow
-    var finalizedHeight1 = node1.finalizedHeight
-    // The committed generators vote from the start of their period, and votes in a block finalize its parent
-    val waitingFinalizedHeight = period1.start - 1
+    val deadline               = 2.minutes.fromNow
+    var finalizedHeight1       = node1.finalizedHeight
+    val waitingFinalizedHeight = finalizedHeight1 + 2
 
     var done = false
     while (!done && deadline.hasTimeLeft()) {

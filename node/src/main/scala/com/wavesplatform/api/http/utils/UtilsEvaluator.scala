@@ -174,16 +174,8 @@ object UtilsEvaluator {
         .bimap(
           _ => Right(StateSnapshot.empty),
           r =>
-            (for {
-              _ <- InvokeDiffsCommon.checkRootCallResultLimits(
-                script.stdLibVersion,
-                blockchain,
-                usedComplexity,
-                log,
-                r.actions,
-                environment.availableActions
-              )
-              snapshot <- InvokeDiffsCommon.processActions(
+            InvokeDiffsCommon
+              .processActions(
                 StructuredCallableActions(r.actions, blockchain),
                 ds.stdLibVersion,
                 script.stdLibVersion,
@@ -201,7 +193,7 @@ object UtilsEvaluator {
                 enableExecutionLog = true,
                 log
               )
-            } yield snapshot).resultE
+              .resultE
         )
         .merge
       totalDiff     = paymentsSnapshot |+| snapshot

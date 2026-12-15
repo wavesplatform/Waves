@@ -36,9 +36,6 @@ object Terms {
       Eval.now(this)
   }
   case class LET(name: String, var value: EXPR) extends DECLARATION {
-    // Still the original tree's value: the evaluator copies it before evaluating it (EvaluationCopy). Not part of equality.
-    private[lang] var valueShared: Boolean = false
-
     def toStr: Coeval[String] =
       for {
         e <- value.toStr
@@ -200,10 +197,6 @@ object Terms {
   }
 
   case class IF(var cond: EXPR, ifTrue: EXPR, ifFalse: EXPR) extends EXPR {
-    // The branches are still the original tree's: the evaluator copies the one it takes before evaluating it (EvaluationCopy). Not part of
-    // equality.
-    private[lang] var branchesShared: Boolean = false
-
     def toStr: Coeval[String] =
       for {
         c <- cond.toStr
