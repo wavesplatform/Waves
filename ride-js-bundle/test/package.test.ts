@@ -77,7 +77,17 @@ describe("packed tarball", () => {
 describe("browser bundle", () => {
   test("runs without Node globals and compiles like the node entry", () => {
     // Only what a browser has: no require, process, Buffer or module.
-    const g: any = { console, TextEncoder, TextDecoder, crypto: globalThis.crypto, setTimeout, clearTimeout, URL };
+    const g: any = {
+      console,
+      TextEncoder,
+      TextDecoder,
+      crypto: globalThis.crypto,
+      // node-forge checks this legacy browser value when initializing BigInteger.
+      navigator: { appName: "Netscape" },
+      setTimeout,
+      clearTimeout,
+      URL
+    };
     g.self = g.window = g.globalThis = g;
     vm.runInContext(fs.readFileSync(path.join(root, "dist", "ride.min.js"), "utf8"), vm.createContext(g), {
       filename: "ride.min.js"
