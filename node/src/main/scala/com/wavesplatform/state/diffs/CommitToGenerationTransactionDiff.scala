@@ -2,7 +2,6 @@ package com.wavesplatform.state.diffs
 
 import cats.syntax.either.*
 import com.wavesplatform.consensus.GeneratingBalanceProvider
-import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.state.*
 import com.wavesplatform.transaction.CommitToGenerationTransaction
@@ -10,8 +9,7 @@ import com.wavesplatform.transaction.TxValidationError.{ActivationError, Generic
 
 object CommitToGenerationTransactionDiff {
   def apply(blockchain: Blockchain)(tx: CommitToGenerationTransaction): Either[ValidationError, StateSnapshot] = {
-    val sender      = tx.sender.toAddress
-    val senderBound = blockchain.isFeatureActivated(BlockchainFeatures.FinalityImprovements)
+    val sender = tx.sender.toAddress
 
     for {
       current <- blockchain.currentGenerationPeriod.toRight(ActivationError("DeterministicFinality is not yet activated"))
@@ -21,7 +19,7 @@ object CommitToGenerationTransactionDiff {
       }
       _ <- tx.endorserPublicKey.validated.leftMap(e => GenericError(s"Invalid endorser public key: $e"))
       _ <- tx.commitmentSignature
-        .verifyBasic(tx.popMessage(senderBound), tx.endorserPublicKey)
+        .verifyBasic(tx.popMessage, tx.endorserPublicKey)
         .leftMap(e => GenericError(s"Invalid commitment signature: $e"))
       _ <- blockchain.committedGenerators(next).foldLeft(Either.unit[GenericError]) {
         case (r @ Left(_), _) => r

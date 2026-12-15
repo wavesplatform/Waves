@@ -10,17 +10,7 @@ import com.wavesplatform.wallet.Wallet
 import play.api.libs.json.*
 
 object TransactionFactory {
-
-  /** @param popSenderBound
-    *   whether a CommitToGeneration's proof of possession names its sender, as it must once [[features.BlockchainFeatures.FinalityImprovements]]
-    *   is activated
-    */
-  def parseRequestAndSign(
-      request: JsObject,
-      signer: KeyPair,
-      generationPeriodStart: => Option[Int],
-      popSenderBound: => Boolean
-  ): Either[ValidationError, Transaction] = {
+  def parseRequestAndSign(request: JsObject, signer: KeyPair, generationPeriodStart: => Option[Int]): Either[ValidationError, Transaction] = {
     val overrides = Json.newBuilder
     if (!request.keys.contains("senderPublicKey")) {
       overrides += "senderPublicKey" -> signer.publicKey
@@ -30,12 +20,10 @@ object TransactionFactory {
       for {
         periodStart <- ((request \ "generationPeriodStart").asOpt[Int] orElse generationPeriodStart)
           .toRight(GenericError("missing generation period start"))
-        sender <- (request \ "senderPublicKey").asOpt[String].fold(Right(signer.publicKey))(PublicKey.fromBase58String)
       } yield {
         val endorserKP = BlsKeyPair(signer.privateKey)
-        val popSender  = Option.when(popSenderBound)(sender)
         overrides ++= Seq(
-          "commitmentSignature"   -> CommitToGenerationTransaction.mkPopSignature(endorserKP, Height(periodStart), popSender).base58,
+          "commitmentSignature"   -> CommitToGenerationTransaction.mkPopSignature(endorserKP, Height(periodStart)).base58,
           "generationPeriodStart" -> periodStart,
           "endorserPublicKey"     -> endorserKP.publicKey.base58
         )
@@ -53,15 +41,14 @@ object TransactionFactory {
       request: JsObject,
       wallet: Wallet,
       signer: Option[String | KeyPair],
-      generationPeriodStart: => Option[Int],
-      popSenderBound: => Boolean
+      generationPeriodStart: => Option[Int]
   ): Either[ValidationError, Transaction] =
     signer
       .fold((request \ "sender").asOpt[String].toRight(GenericError("invalid.sender")).flatMap(wallet.findPrivateKey)) {
         case signerAddress: String => wallet.findPrivateKey(signerAddress)
         case signerKP: KeyPair     => Right(signerKP)
       }
-      .flatMap(signer => parseRequestAndSign(request, signer, generationPeriodStart, popSenderBound))
+      .flatMap(signer => parseRequestAndSign(request, signer, generationPeriodStart))
 
   def parseRequest(request: JsObject): Either[ValidationError, Transaction & ProvenTransaction] = {
     val overrides = Json.newBuilder

@@ -53,14 +53,13 @@ object Dependencies {
   // 3.5.x reorders Coeval effects and corrupts SerdeV1 CaseObj output (SerdeTest, EvaluatedPBSerializationTest fail)
   def monixModule(module: String): Def.Initialize[ModuleID] = Def.setting("io.monix" %% s"monix-$module" % "3.4.1")
 
-  // Match scalapb-runtime-grpc so the transport and core use the same gRPC API.
-  private def grpcModule(module: String) = "io.grpc" % module % "1.86.0"
+  private def grpcModule(module: String) = "io.grpc" % module % "1.85.1"
 
   val pekkoHttp       = pekkoHttpModule("pekko-http")
   val googleGuava     = "com.google.guava"    % "guava"             % "33.8.0-jre"
   val kamonCore       = kamonModule("core")
   val machinist       = "org.typelevel"      %% "machinist"         % "0.6.8"
-  val logback         = "ch.qos.logback"      % "logback-classic"   % "1.6.8"
+  val logback         = "ch.qos.logback"      % "logback-classic"   % "1.6.7"
   val asyncHttpClient = "org.asynchttpclient" % "async-http-client" % "3.0.14"
   val curve25519      = "com.wavesplatform"   % "curve25519-java"   % "0.6.6"
   val nettyHandler    = nettyModule("handler")
@@ -81,11 +80,11 @@ object Dependencies {
   val cryptoProviders = Seq(
     // Windows x86_64, Windows x86, macOS x86_64, linux x86_64
     // Backs consensus P-256 checks (p256Verify, validateCertificateChain); bump only with proof of identical results
-    "org.conscrypt" % "conscrypt-openjdk-uber" % "2.10.0",
+    "org.conscrypt" % "conscrypt-openjdk-uber" % "2.6.3",
     // macOS aarch64
     amazonCorretto("osx-aarch_64"),
     // fallback Java
-    "org.bouncycastle" % "bcprov-jdk18on" % "1.87"
+    "org.bouncycastle" % "bcprov-jdk18on" % "1.85.2"
   )
 
   val lang = Def.setting(
@@ -114,7 +113,7 @@ object Dependencies {
 
   lazy val it = scalaTest +: Seq(
     logback,
-    "com.github.jnr" % "jnr-unixsocket" % "0.39.10", // To support Apple ARM
+    "com.github.jnr" % "jnr-unixsocket" % "0.39.9", // To support Apple ARM
     "com.spotify"    % "docker-client"  % "8.16.0",
     jacksonModule("dataformat", "dataformat-properties", "2.23.0"),
     asyncHttpClient
@@ -164,7 +163,6 @@ object Dependencies {
       "eu.timepit"        %% "refined"  % "0.11.4",
       "com.esaulpaugh"     % "headlong" % "13.3.1",
       "com.github.jbellis" % "jamm"     % "0.4.0", // Weighing caches
-      "com.jprofiler"      % "jprofiler-probe-embedded" % "16.3.1", // ImportProbe; no-op without the JProfiler agent
       web3jModule("abi"),
       "com.wavesplatform"         % "blst-java"                    % "0.3.15-1",
       amazonCorretto("linux-x86_64") % Optional,

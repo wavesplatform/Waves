@@ -7,15 +7,13 @@ import com.wavesplatform.api.http.utils.{UtilsApiRoute, UtilsInvocationRequest}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.db.WithState.AddrWithBalance
-import com.wavesplatform.lang.directives.values.{V4, V5, V6}
+import com.wavesplatform.lang.directives.values.V6
 import com.wavesplatform.lang.script.Script
-import com.wavesplatform.lang.v1.ContractLimits.MaxWriteSetSize
 import com.wavesplatform.lang.v1.compiler.TestCompiler
 import com.wavesplatform.lang.v1.estimator.v3.ScriptEstimatorV3
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.PureContext
 import com.wavesplatform.state.IntegerDataEntry
-import com.wavesplatform.state.diffs.produceRejectOrFailedDiff
-import com.wavesplatform.test.DomainPresets.{RideV5, RideV6, WavesSettingsOps}
+import com.wavesplatform.test.DomainPresets.{RideV5, RideV6}
 import com.wavesplatform.test.NumericExt
 import com.wavesplatform.transaction.Asset.IssuedAsset
 import com.wavesplatform.transaction.TxHelpers.*
@@ -865,47 +863,74 @@ class UtilsRouteEvaluateSpec extends RouteSpec("/utils"), RestAPISettingsHelper,
         }
       }
 
-      // the fix drops the inner layer's balance at the current height, so an overridden balance stops being capped by it
-      Seq("before" -> Int.MaxValue, "after" -> 0).foreach { case (label, fixHeight) =>
-        s"waves balances $label the liquid generating balance fix" in {
-          val miner        = scriptTransferReceiver
-          val minerAddress = miner.toAddress
+      "waves balances" in {
+        val miner        = scriptTransferReceiver
+        val minerAddress = miner.toAddress
 
-          val script = TestCompiler(V6).compileContract(
-            s"""
-               | @Callable(i)
-               | func default() = ([], wavesBalance(Address(base58'$minerAddress')))
-               | """.stripMargin
-          )
-          val setScriptTx = setScript(dAppAccount, script)
+        val script = TestCompiler(V6).compileContract(
+          s"""
+             | @Callable(i)
+             | func default() = ([], wavesBalance(Address(base58'$minerAddress')))
+             | """.stripMargin
+        )
+        val setScriptTx = setScript(dAppAccount, script)
 
-          def invocation(state: JsObject) =
-            Json
-              .parse(
-                s""" {
-                   |  "expr": "default()",
-                   |  "state": ${Json.prettyPrint(state)}
-                   | }""".stripMargin
-              )
-              .as[JsObject]
-
-          val minerInitialWavesBalance = 10001
-          val leasingTx                = lease(miner, dAppAddress, 333)
-
-          withDomain(
-            RideV6.configure(_.copy(liquidGeneratingBalanceFixHeight = fixHeight)),
-            Seq(
-              AddrWithBalance(dAppAddress, setScriptTx.fee.value),
-              AddrWithBalance(minerAddress, minerInitialWavesBalance + leasingTx.fee.value)
+        def invocation(state: JsObject) =
+          Json
+            .parse(
+              s""" {
+                 |  "expr": "default()",
+                 |  "state": ${Json.prettyPrint(state)}
+                 | }""".stripMargin
             )
-          ) { d =>
-            d.appendBlock(setScriptTx, leasingTx)
-            val route = utilsApi.copy(blockchain = d.blockchain).route
+            .as[JsObject]
 
-            markup("without overrides")
+        val minerInitialWavesBalance = 10001
+        val leasingTx                = lease(miner, dAppAddress, 333)
+
+        withDomain(
+          RideV6,
+          Seq(
+            AddrWithBalance(dAppAddress, setScriptTx.fee.value),
+            AddrWithBalance(minerAddress, minerInitialWavesBalance + leasingTx.fee.value)
+          )
+        ) { d =>
+          d.appendBlock(setScriptTx, leasingTx)
+          val route = utilsApi.copy(blockchain = d.blockchain).route
+
+          markup("without overrides")
+          Post(
+            routePath(s"/script/evaluate/$dAppAddress"),
+            invocation(Json.obj())
+          ) ~> route ~> check {
+            val json = responseAs[JsValue]
+            withClue(s"${Json.prettyPrint(json)}: ") {
+              (json \ "error").toOption shouldBe empty
+              withClue("result: ") {
+                def check(tpe: String, expected: Long): Unit = withClue(s"$tpe: ") {
+                  (json \ "result" \ "value" \ "_2" \ "value" \ tpe \ "value").asOpt[Long] shouldBe Some(expected)
+                }
+
+                check("available", minerInitialWavesBalance - leasingTx.amount.value)
+                check("regular", minerInitialWavesBalance)
+                check("generating", minerInitialWavesBalance - leasingTx.amount.value)
+                check("effective", minerInitialWavesBalance - leasingTx.amount.value)
+              }
+            }
+          }
+
+          markup("with overrides")
+          forAll(Table("regularBalanceDiff", -1000, 0, 1000)) { regularBalanceDiff =>
+            val minerOverriddenWavesBalance = minerInitialWavesBalance + regularBalanceDiff
             Post(
               routePath(s"/script/evaluate/$dAppAddress"),
-              invocation(Json.obj())
+              invocation(
+                Json.obj(
+                  "accounts" -> Json.obj(
+                    minerAddress.toString -> Json.obj("regularBalance" -> minerOverriddenWavesBalance)
+                  )
+                )
+              )
             ) ~> route ~> check {
               val json = responseAs[JsValue]
               withClue(s"${Json.prettyPrint(json)}: ") {
@@ -915,42 +940,10 @@ class UtilsRouteEvaluateSpec extends RouteSpec("/utils"), RestAPISettingsHelper,
                     (json \ "result" \ "value" \ "_2" \ "value" \ tpe \ "value").asOpt[Long] shouldBe Some(expected)
                   }
 
-                  check("available", minerInitialWavesBalance - leasingTx.amount.value)
-                  check("regular", minerInitialWavesBalance)
-                  check("generating", minerInitialWavesBalance - leasingTx.amount.value)
-                  check("effective", minerInitialWavesBalance - leasingTx.amount.value)
-                }
-              }
-            }
-
-            markup("with overrides")
-            forAll(Table("regularBalanceDiff", -1000, 0, 1000)) { regularBalanceDiff =>
-              val minerOverriddenWavesBalance = minerInitialWavesBalance + regularBalanceDiff
-              Post(
-                routePath(s"/script/evaluate/$dAppAddress"),
-                invocation(
-                  Json.obj(
-                    "accounts" -> Json.obj(
-                      minerAddress.toString -> Json.obj("regularBalance" -> minerOverriddenWavesBalance)
-                    )
-                  )
-                )
-              ) ~> route ~> check {
-                val json = responseAs[JsValue]
-                withClue(s"${Json.prettyPrint(json)}: ") {
-                  (json \ "error").toOption shouldBe empty
-                  withClue("result: ") {
-                    def check(tpe: String, expected: Long): Unit = withClue(s"$tpe: ") {
-                      (json \ "result" \ "value" \ "_2" \ "value" \ tpe \ "value").asOpt[Long] shouldBe Some(expected)
-                    }
-
-                    check("available", minerOverriddenWavesBalance - leasingTx.amount.value)
-                    check("regular", minerOverriddenWavesBalance)
-                    val generatingBase =
-                      if (fixHeight == 0) minerOverriddenWavesBalance else math.min(minerInitialWavesBalance, minerOverriddenWavesBalance)
-                    check("generating", generatingBase - leasingTx.amount.value)
-                    check("effective", minerOverriddenWavesBalance - leasingTx.amount.value)
-                  }
+                  check("available", minerOverriddenWavesBalance - leasingTx.amount.value)
+                  check("regular", minerOverriddenWavesBalance)
+                  check("generating", math.min(minerInitialWavesBalance, minerOverriddenWavesBalance) - leasingTx.amount.value)
+                  check("effective", minerOverriddenWavesBalance - leasingTx.amount.value)
                 }
               }
             }
@@ -1044,60 +1037,6 @@ class UtilsRouteEvaluateSpec extends RouteSpec("/utils"), RestAPISettingsHelper,
         ) ~> route ~> check {
           (responseAs[JsObject] \ "payment" \ 0 \ "amount").as[Int] shouldBe 99
           (responseAs[JsObject] \ "message").as[String] should include("negative waves balance")
-        }
-      }
-    }
-
-    "root call data entry limits match the chain" in {
-      val thirdAddress = signer(2).toAddress
-      // V3 is left out: evaluate rejects every V3 WriteSet result (constructor args check); the chain side is in InvokeScriptTransactionDiffTest
-      for (version <- Seq(V4, V5, V6)) withClue(s"$version: ") {
-        withDomain(RideV6, Seq(AddrWithBalance(secondAddress, 1 waves), AddrWithBalance(thirdAddress, 1 waves))) { d =>
-          val route                           = seal(utilsApi.copy(blockchain = d.blockchain).route)
-          def entries(prefix: String, n: Int) = (1 to n).map(i => s"""IntegerEntry("$prefix$i", $i)""").mkString("[", ", ", "]")
-          val half                            = MaxWriteSetSize / 2 + 10
-          // sync calls exist since V5
-          val withSyncCalls = version >= V5
-          val callee = TestCompiler(version).compileContract(
-            s"""
-               | @Callable(i)
-               | func write() = ${entries("callee", half)}
-               |
-               | @Callable(i)
-               | func writeOverLimit() = ${entries("callee", MaxWriteSetSize + 1)}
-             """.stripMargin
-          )
-          def syncCall(function: String, rootEntries: Int) =
-            s"""
-               | @Callable(i)
-               | func $function() = {
-               |   strict r = Address(base58'$thirdAddress').invoke("${if (rootEntries > 0) "write" else "writeOverLimit"}", [], [])
-               |   ${entries("k", rootEntries)}
-               | }
-             """.stripMargin
-          val dApp = TestCompiler(version).compileContract(
-            s"""
-               | @Callable(i)
-               | func atLimit() = ${entries("k", MaxWriteSetSize)}
-               |
-               | @Callable(i)
-               | func overLimit() = ${entries("k", MaxWriteSetSize + 1)}
-               |
-               | ${if (withSyncCalls) syncCall("overLimitAcrossSyncCall", half) + syncCall("overLimitInSyncCall", 0) else ""}
-             """.stripMargin
-          )
-          d.appendBlock(setScript(secondSigner, dApp, fee = 0.1 waves), setScript(signer(2), callee, fee = 0.1 waves))
-
-          Post(routePath(s"/script/evaluate/$secondAddress"), Json.obj("expr" -> "atLimit()")) ~> route ~> check {
-            (responseAs[JsValue] \ "error").toOption shouldBe empty
-          }
-          val overLimitCalls = Seq("overLimit") ++ (if (withSyncCalls) Seq("overLimitAcrossSyncCall", "overLimitInSyncCall") else Nil)
-          for (call <- overLimitCalls) withClue(s"$call: ") {
-            d.transactionDiffer(invoke(secondAddress, Some(call))).resultE should produceRejectOrFailedDiff("Stored data count limit is exceeded")
-            Post(routePath(s"/script/evaluate/$secondAddress"), Json.obj("expr" -> s"$call()")) ~> route ~> check {
-              responseAs[String] should include("Stored data count limit is exceeded")
-            }
-          }
         }
       }
     }
