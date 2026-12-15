@@ -24,6 +24,12 @@ import scala.util.Try
 
 object CryptoContext {
 
+  private val tdxQuoteReportType = CASETYPEREF(
+    "TdxQuoteReport",
+    List("reportData" -> BYTESTR, "mrTd" -> BYTESTR, "rtmr0" -> BYTESTR, "rtmr1" -> BYTESTR, "rtmr2" -> BYTESTR, "mrConfigId" -> BYTESTR),
+    hideConstructor = true
+  )
+
   val rsaTypeNames: Seq[String] = List("NoAlg", "Md5", "Sha1", "Sha224", "Sha256", "Sha384", "Sha512", "Sha3224", "Sha3256", "Sha3384", "Sha3512")
 
   private def rsaHashAlgs(v: StdLibVersion) = {
@@ -555,11 +561,11 @@ object CryptoContext {
 
       }
 
-    val validateCertificateChain: BaseFunction[NoContext] =
+    def certificateChainValidation(name: String, id: Short, offline: Boolean): BaseFunction[NoContext] =
       NativeFunction(
-        "validateCertificateChain",
+        name,
         43,
-        VALIDATE_CERT_CHAIN,
+        id,
         BYTESTR,
         ("certificateChain", LIST(BYTESTR)),
         ("crls", LIST(BYTESTR)),
@@ -567,7 +573,9 @@ object CryptoContext {
       ) {
         case ARR(certChain) :: ARR(crls) :: CONST_LONG(timestamp) :: Nil =>
           (for {
-            _ <- Either.raiseWhen(certChain.size < 2)("Certificate chain must contain at least two certificates")
+            _ <- Either.raiseWhen(certChain.isEmpty || (!offline && certChain.size < 2))(
+              if (offline) "Certificate chain must contain a trust anchor" else "Certificate chain must contain at least two certificates"
+            )
             _ <- Either.raiseWhen(certChain.length > 5)("Certificate chain can not contain more than 5 certificates")
             _ <- Either.raiseWhen(certChain.size - 1 != crls.size)(
               s"Certificate chain contains ${certChain.size} certificates and requires ${certChain.size - 1} CRLs, ${crls.size} provided"
@@ -583,13 +591,142 @@ object CryptoContext {
               "CRLs must be ByteVectors"
             )
 
-            pk <- global.validateTDXCertChain(certChainBytes, crlBytes, timestamp)
+            pk <- global.validateTDXCertChain(certChainBytes, crlBytes, timestamp, offline)
           } yield ByteStr(pk)).left.map(s => CommonError(s)).flatMap(bs => CONST_BYTESTR(bs))
         case xs =>
           notImplemented[Id, EVALUATED](
-            "validateCertificateChain(certificateChain:List[ByteVector], crls:List[ByteVector], timestamp:Int)",
+            s"$name(certificateChain:List[ByteVector], crls:List[ByteVector], timestamp:Int)",
             xs
           )
+      }
+
+    val validateCertificateChain = certificateChainValidation("validateCertificateChain", VALIDATE_CERT_CHAIN, offline = false)
+    val validateCertificateChainOffline =
+      certificateChainValidation("validateCertificateChainOffline", VALIDATE_CERT_CHAIN_OFFLINE, offline = true)
+
+    val ed25519Verify: BaseFunction[NoContext] =
+      NativeFunction("ed25519Verify", 500, ED25519_VERIFY, BOOLEAN, ("message", BYTESTR), ("signature", BYTESTR), ("publicKey", BYTESTR)) {
+        case CONST_BYTESTR(message) :: CONST_BYTESTR(signature) :: CONST_BYTESTR(publicKey) :: Nil =>
+          if (message.size > 8192 || signature.size != 64 || publicKey.size != 32) Right(CONST_BOOLEAN(false))
+          else global.ed25519Verify(message.arr, signature.arr, publicKey.arr).leftMap(CommonError(_)).map(CONST_BOOLEAN(_))
+        case xs => notImplemented[Id, EVALUATED]("ed25519Verify(message:ByteVector, signature:ByteVector, publicKey:ByteVector)", xs)
+      }
+
+    val tdxQuoteCollateralKeys: BaseFunction[NoContext] =
+      NativeFunction(
+        "tdxQuoteCollateralKeys",
+        1000,
+        TDX_QUOTE_COLLATERAL_KEYS,
+        TUPLE(List(BYTESTR, STRING, BYTESTR)),
+        ("quote", BYTESTR),
+        ("root", BYTESTR),
+        ("rootCrl", BYTESTR),
+        ("timestamp", LONG)
+      ) {
+        case CONST_BYTESTR(quote) :: CONST_BYTESTR(root) :: CONST_BYTESTR(rootCrl) :: CONST_LONG(at) :: Nil =>
+          for {
+            _      <- Either.cond(root.size <= 4096 && rootCrl.size <= 32768, (), CommonError("Invalid TDX trust material size"))
+            result <- global.tdxQuoteCollateralKeys(quote.arr, root.arr, rootCrl.arr, at).leftMap(CommonError(_))
+            fmspc  <- CONST_BYTESTR(ByteStr(result._1))
+            role   <- CONST_STRING(result._2)
+            key    <- CONST_BYTESTR(ByteStr(result._3))
+          } yield CaseObj(runtimeTupleType, Map("_1" -> fmspc, "_2" -> role, "_3" -> key))
+        case xs => notImplemented[Id, EVALUATED]("tdxQuoteCollateralKeys(quote:ByteVector, root:ByteVector, rootCrl:ByteVector, timestamp:Int)", xs)
+      }
+
+    val verifyTdxQuote: BaseFunction[NoContext] =
+      NativeFunction(
+        "verifyTdxQuote",
+        3000,
+        VERIFY_TDX_QUOTE,
+        tdxQuoteReportType,
+        ("quote", BYTESTR),
+        ("root", BYTESTR),
+        ("rootCrl", BYTESTR),
+        ("pckCrl", BYTESTR),
+        ("tcb", BYTESTR),
+        ("qe", BYTESTR),
+        ("timestamp", LONG)
+      ) {
+        case CONST_BYTESTR(quote) :: CONST_BYTESTR(root) :: CONST_BYTESTR(rootCrl) :: CONST_BYTESTR(pckCrl) ::
+            CONST_BYTESTR(tcb) :: CONST_BYTESTR(qe) :: CONST_LONG(at) :: Nil =>
+          for {
+            _ <- Either.cond(root.size <= 4096 && rootCrl.size <= 32768 && pckCrl.size <= 32768, (), CommonError("Invalid TDX trust material size"))
+            result <- global.verifyTdxQuote(quote.arr, root.arr, rootCrl.arr, pckCrl.arr, tcb.arr, qe.arr, at).leftMap(CommonError(_))
+            fields <- List(
+              "reportData" -> result.reportData,
+              "mrTd"       -> result.mrTd,
+              "rtmr0"      -> result.rtmr0,
+              "rtmr1"      -> result.rtmr1,
+              "rtmr2"      -> result.rtmr2,
+              "mrConfigId" -> result.mrConfigId
+            ).traverse { case (name, value) => CONST_BYTESTR(value).map(name -> _) }
+          } yield CaseObj(tdxQuoteReportType, fields.toMap)
+        case xs => notImplemented[Id, EVALUATED]("verifyTdxQuote(quote, root, rootCrl, pckCrl, tcb, qe, timestamp)", xs)
+      }
+
+    val parseDstackMrConfig: BaseFunction[NoContext] =
+      NativeFunction("parseDstackMrConfig", 500, PARSE_DSTACK_MR_CONFIG, TUPLE(List(BYTESTR, BYTESTR)), ("doc", BYTESTR)) {
+        case CONST_BYTESTR(doc) :: Nil =>
+          for {
+            _       <- Either.cond(doc.size <= 1024, (), CommonError("Dstack MR config exceeds 1024 bytes"))
+            result  <- global.parseDstackMrConfig(doc.arr).leftMap(CommonError(_))
+            compose <- CONST_BYTESTR(result._1)
+            kms     <- CONST_BYTESTR(result._2)
+          } yield CaseObj(runtimeTupleType, Map("_1" -> compose, "_2" -> kms))
+        case xs => notImplemented[Id, EVALUATED]("parseDstackMrConfig(doc:ByteVector)", xs)
+      }
+
+    val parseDcapCollateralMetadata: BaseFunction[NoContext] =
+      NativeFunction(
+        "parseDcapCollateralMetadata",
+        500,
+        DCAP_COLLATERAL_METADATA,
+        TUPLE(List(BYTESTR, LONG, LONG, LONG)),
+        ("kind", LONG),
+        ("signedBody", BYTESTR)
+      ) {
+        case CONST_LONG(kind) :: CONST_BYTESTR(body) :: Nil =>
+          for {
+            _        <- Either.cond(body.size <= 8192, (), CommonError("DCAP collateral body exceeds 8192 bytes"))
+            metadata <- global.parseDcapCollateralMetadata(kind, body.arr).leftMap(CommonError(_))
+            fmspc    <- CONST_BYTESTR(ByteStr(metadata._1))
+          } yield CaseObj(
+            runtimeTupleType,
+            Map("_1" -> fmspc, "_2" -> CONST_LONG(metadata._2), "_3" -> CONST_LONG(metadata._3), "_4" -> CONST_LONG(metadata._4))
+          )
+        case xs => notImplemented[Id, EVALUATED]("parseDcapCollateralMetadata(kind:Int, signedBody:ByteVector)", xs)
+      }
+
+    val dcapIssuerRole: BaseFunction[NoContext] =
+      NativeFunction("dcapIssuerRole", 100, DCAP_ISSUER_ROLE, STRING, ("certDer", BYTESTR)) {
+        case CONST_BYTESTR(certDer) :: Nil =>
+          for {
+            _    <- Either.cond(certDer.size <= 4096, (), CommonError("Issuer certificate exceeds 4096 bytes"))
+            role <- global.dcapIssuerRole(certDer.arr).leftMap(CommonError(_))
+            term <- CONST_STRING(role)
+          } yield term
+        case xs => notImplemented[Id, EVALUATED]("dcapIssuerRole(certDer:ByteVector)", xs)
+      }
+
+    val validateX509Crl: BaseFunction[NoContext] =
+      NativeFunction(
+        "validateX509Crl",
+        500,
+        VALIDATE_X509_CRL,
+        TUPLE(List(BIGINT, LONG, LONG)),
+        ("crlDer", BYTESTR),
+        ("issuerCertDer", BYTESTR),
+        ("timestamp", LONG)
+      ) {
+        case CONST_BYTESTR(crl) :: CONST_BYTESTR(issuer) :: CONST_LONG(timestamp) :: Nil =>
+          val maxDerBytes = 32 * 1024
+          for {
+            _ <- Either.cond(crl.size <= maxDerBytes && issuer.size <= maxDerBytes, (), CommonError("CRL or issuer certificate exceeds 32768 bytes"))
+            result <- global.validateX509Crl(crl.arr, issuer.arr, timestamp).leftMap(CommonError(_))
+          } yield CaseObj(runtimeTupleType, Map("_1" -> CONST_BIGINT(result._1), "_2" -> CONST_LONG(result._2), "_3" -> CONST_LONG(result._3)))
+        case xs =>
+          notImplemented[Id, EVALUATED]("validateX509Crl(crlDer:ByteVector, issuerCertDer:ByteVector, timestamp:Int)", xs)
       }
 
     val secP256verify: BaseFunction[NoContext] =
@@ -691,22 +828,31 @@ object CryptoContext {
     val fromV6Ctx = fromV1Ctx |+| CTX[NoContext](v6Types, v4Vars, fromV4Functions(V6))
     val fromV9Ctx = fromV1Ctx |+| CTX[NoContext](v6Types, v4Vars, fromV9Functions)
 
+    val fromV10Ctx = fromV9Ctx |+| CTX[NoContext](
+      List(tdxQuoteReportType),
+      Map.empty,
+      Array(
+        mlDsaVerify(MlDsa.MlDsa44, MLDSA44VERIFY, 250),
+        mlDsaVerify(MlDsa.MlDsa65, MLDSA65VERIFY, 350),
+        mlDsaVerify(MlDsa.MlDsa87, MLDSA87VERIFY, 450),
+        validateCertificateChainOffline,
+        validateX509Crl,
+        dcapIssuerRole,
+        parseDcapCollateralMetadata,
+        tdxQuoteCollateralKeys,
+        verifyTdxQuote,
+        ed25519Verify,
+        parseDstackMrConfig
+      )
+    )
+
     version match {
       case V1 | V2      => fromV1Ctx
       case V3           => fromV3Ctx
       case V4 | V5      => fromV4Ctx
       case V6 | V7 | V8 => fromV6Ctx
       case V9           => fromV9Ctx
-      case V10 =>
-        fromV9Ctx |+| CTX[NoContext](
-          Seq(),
-          Map(),
-          Array(
-            mlDsaVerify(MlDsa.MlDsa44, MLDSA44VERIFY, 250),
-            mlDsaVerify(MlDsa.MlDsa65, MLDSA65VERIFY, 350),
-            mlDsaVerify(MlDsa.MlDsa87, MLDSA87VERIFY, 450)
-          )
-        )
+      case V10          => fromV10Ctx
     }
   }
 

@@ -50,4 +50,6 @@ trait Environment[F[_]] {
       reentrant: Boolean
   ): Coeval[F[(Either[ValidationError, (EVALUATED, Log[F])], Int)]]
   def calculateDelay(generator: ByteStr, balance: Long): Long
+  def generationPeriod(height: Int): Option[(start: Int, end: Int)]
+  def isCommittedGenerator(generator: ByteStr, height: Int): Boolean
 }

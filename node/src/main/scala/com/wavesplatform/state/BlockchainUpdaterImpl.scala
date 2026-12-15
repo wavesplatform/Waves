@@ -839,6 +839,13 @@ class BlockchainUpdaterImpl(
       .balanceSnapshots(address, from, to)
   }
 
+  // Microblocks after the reference are still held while a new key block is validated, so they must not count.
+  override def stateAt(blockId: BlockId): Blockchain = readLock {
+    ngState
+      .flatMap(_.liquidBlockOf(blockId))
+      .fold[Blockchain](rocksdb)(liquid => SnapshotBlockchain(rocksdb, liquid.data.snapshot, liquid.block, ByteStr.empty, 0L, None, None))
+  }
+
   override def accountScript(address: Address): Option[AccountScriptInfo] = readLock {
     snapshotBlockchain.accountScript(address)
   }
