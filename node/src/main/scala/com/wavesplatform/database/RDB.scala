@@ -3,6 +3,7 @@ package com.wavesplatform.database
 import com.typesafe.scalalogging.StrictLogging
 import com.wavesplatform.database.RDB.*
 import com.wavesplatform.settings.{DBSettings, SizeInBytes}
+import com.wavesplatform.state.Height
 import com.wavesplatform.utils.*
 import org.rocksdb.*
 
@@ -47,6 +48,8 @@ object RDB extends StrictLogging {
   final class AssetHistoryHandle private[RDB] (val handle: ColumnFamilyHandle)
   final class OrderHistoryHandle private[RDB] (val handle: ColumnFamilyHandle)
 
+  private[database] val StorageVersion = 4
+
   val DataCurrentCF   = "data-current"
   val AssetHistoryCF  = "asset-history"
   val OrderHistoryCF  = "order-history"
@@ -89,6 +92,7 @@ object RDB extends StrictLogging {
 
     val file = new File(settings.directory)
     checkDbDir(file.toPath)
+    incompatibleVersion(file.toPath).foreach(rejectVersion)
     logger.debug(s"Open DB at ${settings.directory}")
 
     val dbOptions = createDbOptions(settings)
@@ -131,7 +135,7 @@ object RDB extends StrictLogging {
           defaultCfOptions.options
             // WAVES history uses seekForPrev, which requires pinnable memtable values.
             .setInplaceUpdateSupport(false)
-            .setCfPaths(Seq(new DbPath(new File(dbDir, "default").toPath, 0L)).asJava)
+            .setCfPaths(defaultPaths(dbDir.toPath))
         ),
         new ColumnFamilyDescriptor(
           TxMetaCF.utf8Bytes,
@@ -212,6 +216,35 @@ object RDB extends StrictLogging {
           txSnapshotCache
         )
     )
+  }
+
+  private[wavesplatform] def initializeVersion(db: RocksDB): Unit = db.readWrite { rw =>
+    val version = rw.get(Keys.version)
+    if (version != StorageVersion) {
+      if (rw.get(Keys.height) == Height(0)) rw.put(Keys.version, StorageVersion)
+      else rejectVersion(version)
+    }
+  }
+
+  // A writable open creates missing families, which prevents the previous node from reopening its DB.
+  private[database] def incompatibleVersion(path: Path): Option[Int] =
+    if (!Files.exists(path.resolve("CURRENT"))) None
+    else
+      Using.resource(new Options().setCfPaths(defaultPaths(path)).setMaxOpenFiles(32)) { options =>
+        Using.resource(RocksDB.openReadOnly(options, path.toString)) { db =>
+          val version = db.get(Keys.version)
+          Option.when(version != StorageVersion && db.get(Keys.height) != Height(0))(version)
+        }
+      }
+
+  private def defaultPaths(path: Path): util.List[DbPath] =
+    util.List.of(new DbPath(path.toAbsolutePath.resolve("default"), 0L))
+
+  private def rejectVersion(version: Int): Unit = {
+    logger.error(
+      s"Storage version $version is not compatible with expected version $StorageVersion! Rebuild node state by importing or syncing from scratch."
+    )
+    forceStopApplication(UnsupportedFeature)
   }
 
   /** Removes all the data from a non-essential column family by dropping it. It is re-created on the next [[open]], because the DB is opened

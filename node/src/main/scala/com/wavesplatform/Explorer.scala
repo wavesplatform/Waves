@@ -44,6 +44,49 @@ object Explorer extends ScorexLogging {
       blockchain.generationDeposit(address)
     )
 
+  private[wavesplatform] def checkDataHistory(rdb: RDB)(warn: String => Unit): Long = {
+    val lastCleanup  = rdb.db.get(Keys.lastCleanupHeight)
+    val prefixLength = KeyTag.DataHistory.prefixBytes.length
+    var nodeCount    = 0L
+    rdb.db.iterateOver(KeyTag.DataHistory.prefixBytes, Some(rdb.dataHistoryHandle.handle)) { e =>
+      val heightFromKey = Height(Ints.fromByteArray(e.getKey.slice(prefixLength, prefixLength + Ints.BYTES)))
+      val rest          = e.getKey.drop(prefixLength + Ints.BYTES)
+      val prevHeight    = Height(Ints.fromByteArray(e.getValue.take(Ints.BYTES)))
+      if (
+        heightFromKey > lastCleanup && prevHeight > Height(0) && rdb.db.get(
+          rdb.dataHistoryHandle.handle,
+          KeyTag.DataHistory.prefixBytes ++ prevHeight.toByteArray ++ rest
+        ) == null
+      ) {
+        val address = rdb.db.get(Keys.idToAddress(AddressId.fromByteArray(rest.take(Longs.BYTES))))
+        val key     = new String(rest.drop(Longs.BYTES), "utf-8")
+        warn(s"$address/$key@$heightFromKey: no node at prevHeight=$prevHeight")
+      }
+      nodeCount += 1
+    }
+    nodeCount
+  }
+
+  private[wavesplatform] def checkAssetHistory(rdb: RDB)(warn: String => Unit): Long = {
+    val lastCleanup = rdb.db.get(Keys.lastCleanupHeight)
+    var count       = 0L
+    rdb.db.iterateOver(KeyTag.AssetHolder) { e =>
+      val aid   = AddressId.fromByteArray(e.getKey.takeRight(Longs.BYTES))
+      val asset = IssuedAsset(ByteStr(e.getKey.drop(Shorts.BYTES).dropRight(Longs.BYTES)))
+      var h     = rdb.db.get(Keys.assetBalance(aid, asset)).height
+      while (h > Height(0)) {
+        val key  = Keys.assetBalanceAt(aid, asset, h, rdb.assetHistoryHandle)
+        val node = rdb.db.get(key)
+        if ((node eq BalanceNode.Empty) || node.prevHeight >= h) {
+          warn(s"Missing or invalid asset history for $asset/$aid at $h")
+          h = Height(0)
+        } else h = if (h <= lastCleanup) Height(0) else node.prevHeight
+        count += 1
+      }
+    }
+    count
+  }
+
   def main(argsRaw: Array[String]): Unit = {
     if (argsRaw.isEmpty || Seq("-h", "--help").exists(argsRaw.contains)) {
       System.err.println("Usage: waves explore <command> [args] [--config|-c <cfg file>]")
@@ -421,42 +464,11 @@ object Explorer extends ScorexLogging {
           log.info(s"Entry at $requestedHeight: $problematicEntry")
         case "DHC" =>
           log.info("Looking for data entry history corruptions")
-          val prefixLength = KeyTag.DataHistory.prefixBytes.length
-          var nodeCount    = 0L
-          rdb.db.iterateOver(KeyTag.DataHistory.prefixBytes, Some(rdb.dataHistoryHandle.handle)) { e =>
-            val heightFromKey = Height(Ints.fromByteArray(e.getKey.slice(prefixLength, prefixLength + Ints.BYTES)))
-            val rest          = e.getKey.drop(prefixLength + Ints.BYTES)
-            val prevHeight    = Height(Ints.fromByteArray(e.getValue.take(Ints.BYTES)))
-            if (
-              prevHeight > Height(0) && rdb.db.get(
-                rdb.dataHistoryHandle.handle,
-                KeyTag.DataHistory.prefixBytes ++ prevHeight.toByteArray ++ rest
-              ) == null
-            ) {
-              val address = rdb.db.get(Keys.idToAddress(AddressId.fromByteArray(rest.take(Longs.BYTES))))
-              val key     = new String(rest.drop(Longs.BYTES), "utf-8")
-              log.warn(s"$address/$key@$heightFromKey: no node at prevHeight=$prevHeight")
-            }
-            nodeCount += 1
-          }
+          val nodeCount = checkDataHistory(rdb)(message => log.warn(message))
           log.info(s"Checked $nodeCount nodes")
         case "ABHC" =>
           log.info("Looking for asset balance history corruptions")
-          var count = 0L
-          rdb.db.iterateOver(KeyTag.AssetHolder) { e =>
-            val aid   = AddressId.fromByteArray(e.getKey.takeRight(Longs.BYTES))
-            val asset = IssuedAsset(ByteStr(e.getKey.drop(Shorts.BYTES).dropRight(Longs.BYTES)))
-            var h     = rdb.db.get(Keys.assetBalance(aid, asset)).height
-            while (h > Height(0)) {
-              val key  = Keys.assetBalanceAt(aid, asset, h, rdb.assetHistoryHandle)
-              val node = rdb.db.get(key)
-              if ((node eq BalanceNode.Empty) || node.prevHeight >= h) {
-                log.warn(s"Missing or invalid asset history for $asset/$aid at $h")
-                h = Height(0)
-              } else h = node.prevHeight
-              count += 1
-            }
-          }
+          val count = checkAssetHistory(rdb)(message => log.warn(message))
           log.info(s"Checked $count nodes")
         case "BHC" =>
           log.info("Looking for balance history corruptions")

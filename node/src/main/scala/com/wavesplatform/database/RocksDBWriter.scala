@@ -1286,11 +1286,7 @@ class RocksDBWriter(
     db.get(Keys.addressId(address)).flatMap { aid =>
       assetId match {
         case asset: IssuedAsset =>
-          CurrentBalance.atHeight(
-            db.get(Keys.assetBalance(aid, asset)),
-            height,
-            h => db.get(Keys.assetBalanceAt(aid, asset, h, rdb.assetHistoryHandle))
-          )
+          db.assetBalanceAtHeight(aid, asset, height, rdb.assetHistoryHandle)
         case Waves =>
           val key = Keys.wavesBalanceAt(aid, Height(height))
           Using(db.newIterator) { iter =>

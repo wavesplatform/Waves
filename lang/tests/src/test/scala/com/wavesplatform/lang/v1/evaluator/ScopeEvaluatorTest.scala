@@ -78,6 +78,31 @@ class ScopeEvaluatorTest extends PropSpec {
   private def call(name: String)     = FUNCTION_CALL(FunctionHeader.User(name), Nil)
   private def let(name: String, value: EXPR, body: EXPR) = BLOCK(LET(name, value), body)
 
+  property("falling back to V2 after a nested invoke replays its result without repeating its effects") {
+    val invoke = compile("""invoke(Address(base58'aaa'), "read", [], [])""")
+    val expr   = let("x", invoke, sum(REF("x"), CONST_LONG(1)))
+    val limit  = 100
+    var calls  = 0
+    def context = ctx.evaluationContext(Common.emptyBlockchainEnvironment(invoke = remaining => {
+      calls += 1
+      (CONST_LONG(calls), remaining)
+    }))
+
+    val expected = evaluateV2(expr, limit, true, true, context)
+    calls shouldBe 1
+    val (partial, unused, log) = expected.toOption.get
+    partial should not be a[EVALUATED]
+    unused shouldBe 0
+    log should not be empty
+
+    calls = 0
+    val result = ScopeEvaluator
+      .applyLimitedCoeval(expr, LogExtraInfo(), limit, context, version, true, true, false, true, fixedThrownError = true, check = false)
+      .value()
+    calls shouldBe 1
+    result shouldBe expected
+  }
+
   property("native lookup uses the context's functions and shares its index across environments") {
     val ec    = ctx.evaluationContext(environment)
     val other = ctx.evaluationContext(Common.emptyBlockchainEnvironment())

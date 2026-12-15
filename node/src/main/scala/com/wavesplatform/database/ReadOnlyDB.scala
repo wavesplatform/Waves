@@ -3,11 +3,19 @@ package com.wavesplatform.database
 import com.google.common.collect.Maps
 import com.wavesplatform.metrics.RocksDBStats
 import com.wavesplatform.metrics.RocksDBStats.DbHistogramExt
+import com.wavesplatform.transaction.Asset.IssuedAsset
 import org.rocksdb.{ColumnFamilyHandle, ReadOptions, RocksDB, RocksIterator}
 
 import scala.util.Using
 
-class ReadOnlyDB(db: RocksDB, readOptions: ReadOptions) {
+trait BalanceReader {
+  def get[V](key: Key[V]): V
+
+  def assetBalanceAtHeight(aid: AddressId, asset: IssuedAsset, height: Int, history: RDB.AssetHistoryHandle): Option[(Int, Long)] =
+    CurrentBalance.atHeight(get(Keys.assetBalance(aid, asset)), height, h => get(Keys.assetBalanceAt(aid, asset, h, history)))
+}
+
+class ReadOnlyDB(db: RocksDB, readOptions: ReadOptions) extends BalanceReader {
   def get[V](key: Key[V]): V = {
     val bytes = db.get(key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily), readOptions, key.keyBytes)
     RocksDBStats.read.recordTagged(key, bytes)

@@ -1,19 +1,15 @@
 package com.wavesplatform.api
 
-import com.google.common.primitives.Longs
 import com.wavesplatform.account.Address
 import com.wavesplatform.common.state.ByteStr
-import com.wavesplatform.database.{AddressId, DBExt, Keys, RDB}
+import com.wavesplatform.database.{BalanceDistribution, DBExt, Keys, RDB}
 import com.wavesplatform.state.{Height, StateSnapshot, TxMeta}
 import com.wavesplatform.transaction.{Asset, CreateAliasTransaction, Transaction, TransactionType}
 import monix.eval.Task
 import monix.reactive.Observable
 
-import scala.jdk.CollectionConverters.*
-
 package object common {
   import AddressTransactions.*
-  import BalanceDistribution.*
 
   def addressTransactions(
       rdb: RDB,
@@ -49,20 +45,23 @@ package object common {
       height: Int,
       after: Option[Address],
       overrides: Map[(Address, Asset), Long],
-      globalPrefix: Array[Byte],
-      addressId: Array[Byte] => AddressId,
       asset: Asset
   ): Observable[(Address, Long)] =
     rdb.db.resourceObservable
       .flatMap { resource =>
         val cursor = after.flatMap(address => resource.get(Keys.addressId(address)))
-        resource.fullIterator.seek(globalPrefix ++ cursor.fold(Array.emptyByteArray)(id => Longs.toByteArray(id.toLong + 1)))
-        val pending = overrides.filter { case ((address, a), _) =>
-          a == asset && cursor.forall(id => resource.get(Keys.addressId(address)).forall(_.toLong > id.toLong))
-        }
-        Observable.fromIterator(
-          Task(new BalanceIterator(resource, rdb.assetHistoryHandle, globalPrefix, addressId, asset, height, pending).asScala.filter(_._2 > 0))
-        )
+        Observable.fromIterator(Task {
+          var pending = overrides.collect {
+            case ((address, `asset`), value) if cursor.forall(id => resource.get(Keys.addressId(address)).forall(_.toLong > id.toLong)) =>
+              address -> value
+          }
+          val balances = BalanceDistribution.iterator(rdb, resource, asset, height, cursor).map { case (address, balance) =>
+            val adjusted = pending.getOrElse(address, balance)
+            pending = pending.removed(address)
+            address -> adjusted
+          }
+          (balances ++ pending.iterator).filter(_._2 > 0)
+        })
       }
 
   def aliasesOfAddress(

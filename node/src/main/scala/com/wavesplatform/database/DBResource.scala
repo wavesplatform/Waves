@@ -5,7 +5,7 @@ import org.rocksdb.{ColumnFamilyHandle, ReadOptions, RocksDB, RocksIterator}
 import scala.collection.View
 import scala.collection.mutable.ArrayBuffer
 
-class DBResource(db: RocksDB, iteratorCfHandle: Option[ColumnFamilyHandle] = None) extends AutoCloseable {
+class DBResource(db: RocksDB, iteratorCfHandle: Option[ColumnFamilyHandle] = None) extends AutoCloseable with BalanceReader {
   private val snapshot = db.getSnapshot
   // checksum verification is **very** expensive, so it's explicitly disabled
   private val readOptions = new ReadOptions().setSnapshot(snapshot).setVerifyChecksums(false)

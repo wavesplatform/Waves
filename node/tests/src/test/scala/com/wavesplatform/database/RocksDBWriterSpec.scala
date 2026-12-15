@@ -1,7 +1,7 @@
 package com.wavesplatform.database
 
 import com.google.common.primitives.{Ints, Longs, Shorts}
-import com.wavesplatform.TestValues
+import com.wavesplatform.{Explorer, TestValues}
 import com.wavesplatform.account.{Address, KeyPair}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
@@ -75,7 +75,11 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       distribution(4) shouldBe Map(recipient -> 100L)
       val aid = getAddressId(d, recipient)
       d.rdb.db.has(Keys.assetHolder(issue.asset, aid)) shouldBe true
-      d.rollbackTo(2)
+      d.rdb.db.withResource { resource =>
+        val beforeRollback = BalanceDistribution.iterator(d.rdb, resource, issue.asset, 3, None)
+        d.rollbackTo(2)
+        beforeRollback.toMap shouldBe Map(issuer -> 60L, recipient -> 40L)
+      }
       d.rdb.db.has(Keys.assetHolder(issue.asset, aid)) shouldBe false
       d.rdb.db.has(Keys.assetBalanceAt(aid, issue.asset, H(3), d.rdb.assetHistoryHandle)) shouldBe false
       distribution(2) shouldBe Map(issuer -> 100L)
@@ -371,6 +375,29 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
         checkHistoricalDataOnlySinceHeight(d, allAddresses, 4)
       }
     }
+
+    "history diagnostics tolerate pruned predecessors but detect missing retained nodes" in
+      withDomain(settings, Seq(AddrWithBalance(TxHelpers.defaultAddress))) { d =>
+        d.appendBlock(transferWavesTx, issueTx, transferAssetTx, dataTx)
+        d.appendBlock()
+        d.appendBlock(transferAssetTx, dataTx)
+        d.appendBlock(transferAssetTx, dataTx)
+        (6 to 11).foreach(_ => d.appendBlock())
+        d.rdb.db.get(Keys.lastCleanupHeight) shouldBe H(4)
+        Explorer.checkDataHistory(d.rdb)(message => fail(message))
+        Explorer.checkAssetHistory(d.rdb)(message => fail(message))
+
+        d.rdb.db.readWrite { rw =>
+          rw.delete(Keys.dataAt(getAddressId(d, bobAddress), dataKey, d.rdb.dataHistoryHandle)(H(4)))
+          rw.delete(Keys.assetBalanceAt(getAddressId(d, aliceAddress), issueTx.asset, H(4), d.rdb.assetHistoryHandle))
+        }
+        val dataWarnings = Seq.newBuilder[String]
+        val assetWarnings = Seq.newBuilder[String]
+        Explorer.checkDataHistory(d.rdb)(dataWarnings += _)
+        Explorer.checkAssetHistory(d.rdb)(assetWarnings += _)
+        dataWarnings.result() should have size 1
+        assetWarnings.result() should have size 1
+      }
 
     "deletes old data from previous intervals" in withDomain(settings, Seq(AddrWithBalance(TxHelpers.defaultSigner.toAddress))) { d =>
       (2 to 3).foreach(_ => d.appendBlock())

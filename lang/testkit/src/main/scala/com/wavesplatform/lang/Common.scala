@@ -75,7 +75,8 @@ object Common {
       h: Int = 1,
       in: Coeval[Environment.InputEntity] = Coeval(???),
       nByte: Byte = 'T',
-      wavesBalance: Recipient => Either[String, Environment.BalanceDetails] = _ => ???
+      wavesBalance: Recipient => Either[String, Environment.BalanceDetails] = _ => ???,
+      invoke: Int => (EVALUATED, Int) = _ => ???
   ): Environment[Id] =
     new Environment[Id] {
       def height: Long  = h
@@ -108,7 +109,10 @@ object Common {
           payments: Seq[(Option[Array[Byte]], Long)],
           remainingComplexity: Int,
           reentrant: Boolean
-      ): Coeval[(Either[ValidationError, (EVALUATED, Log[Id])], Int)] = ???
+      ): Coeval[(Either[ValidationError, (EVALUATED, Log[Id])], Int)] = Coeval {
+        val (result, spent) = invoke(remainingComplexity)
+        (Right((result, Nil)), spent)
+      }
     }
 
   def addressFromPublicKey(chainId: Byte, pk: Array[Byte], addressVersion: Byte = EnvironmentFunctions.AddressVersion): Array[Byte] = {

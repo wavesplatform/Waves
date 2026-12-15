@@ -2,7 +2,7 @@ package com.wavesplatform.api.common
 
 import com.wavesplatform.account.Address
 import com.wavesplatform.api.common.CommonAssetsApi.AssetInfo
-import com.wavesplatform.database.{AddressId, KeyTag, RDB}
+import com.wavesplatform.database.RDB
 import com.wavesplatform.state.{AssetDescription, Blockchain, StateSnapshot, TxMeta}
 import com.wavesplatform.transaction.Asset.{IssuedAsset, Waves}
 import com.wavesplatform.transaction.assets.IssueTransaction
@@ -60,8 +60,6 @@ object CommonAssetsApi {
         height,
         after,
         if (height == blockchain.height) snapshot().balances else Map(),
-        KeyTag.WavesBalanceHistory.prefixBytes,
-        bs => AddressId.fromByteArray(bs.slice(2, bs.length - 4)),
         Waves
       )
 
@@ -71,8 +69,6 @@ object CommonAssetsApi {
         height,
         after,
         if (height == blockchain.height) snapshot().balances else Map(),
-        KeyTag.AssetHolder.prefixBytes ++ asset.id.arr,
-        bs => AddressId.fromByteArray(bs.takeRight(java.lang.Long.BYTES)),
         asset
       )
   }
