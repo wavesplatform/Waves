@@ -56,14 +56,7 @@ inConfig(Compile)(
 
 // sbt 2 dropped inTask; this is its expansion.
 inScope(ThisScope.copy(task = Select(assembly.key)))(
-  Seq(
-    name := "waves",
-    fullClasspath := {
-      implicit val conv: xsbti.FileConverter = fileConverter.value
-      val optional = (Optional / update).value.select(configurationFilter("optional")).map(f => toFileRef(f)).toSet
-      (Runtime / fullClasspath).value.filterNot(item => optional.contains(item.data))
-    }
-  ) ++ CommonSettings.assemblySettings
+  Seq(name := "waves") ++ CommonSettings.assemblySettings
 )
 
 // Adds "$lib_dir/*" to app_classpath in the executable file, this is needed for extensions
@@ -175,18 +168,14 @@ inConfig(Debian)(
     debianPackageDependencies += "java17-runtime-headless",
     maintainerScripts := maintainerScriptsFromDirectory(packageSource.value / "debian", Seq("postinst", "postrm", "prerm")),
     linuxPackageMappings := {
-      val classifier = if (packageArchitecture.value == "amd64") "linux-x86_64" else "linux-aarch_64"
-      val platformSpecificMappings = packageMapping(
-        (Optional / update).value
-          .select(artifactFilter(classifier = classifier))
-          .map(f => f -> (defaultLinuxInstallLocation.value + "/" + (Debian / packageName).value + "/lib/software.amazon.cryptools." + f.getName))*
-      )
-
-      linuxPackageMappings.value.map(m =>
-        m.copy(mappings = m.mappings.filterNot { case (f, _) =>
-          f.name.contains("AmazonCorretto") || f.name.contains("conscrypt")
+      val jar = Dependencies.conscryptLinuxJar((LocalRootProject / update).value, packageArchitecture.value)
+      val libDir = defaultLinuxInstallLocation.value + "/" + (Debian / packageName).value + "/lib"
+      val conscrypt = packageMapping(jar -> s"$libDir/org.conscrypt.${jar.getName}")
+      linuxPackageMappings.value.map { mapping =>
+        mapping.copy(mappings = mapping.mappings.filterNot { case (file, _) =>
+          file.name.contains(s"${Dependencies.conscryptUberArtifact}-")
         })
-      ) :+ platformSpecificMappings
+      } :+ conscrypt
     }
   )
 )

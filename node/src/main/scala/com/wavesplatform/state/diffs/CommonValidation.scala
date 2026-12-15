@@ -144,6 +144,13 @@ object CommonValidation {
       )
     )
 
+  def validateProofSize(blockchain: Blockchain, tx: Transaction): Either[ValidationError, Unit] = tx match {
+    case proven: Proven =>
+      val maxProofSize = if (blockchain.isFeatureActivated(BlockchainFeatures.RideV10)) Proofs.MaxProofSizeRideV10 else Proofs.MaxProofSize
+      Proofs.validate(proven.proofs.proofs, maxProofSize)
+    case _ => Right(())
+  }
+
   def disallowBeforeActivationTime[T <: Transaction](blockchain: Blockchain, tx: T): Either[ValidationError, T] = {
     def activationBarrier(b: BlockchainFeature, msg: Option[String] = None): Either[ActivationError, T] =
       Either.cond(
@@ -153,14 +160,21 @@ object CommonValidation {
       )
 
     def scriptActivation(sc: Script): Either[ActivationError, T] = {
-      val barrierByVersion =
-        RideVersionProvider.actualVersionByFeature.map { case (feature, version) => (version, activationBarrier(feature)) }.toMap
+      // Any of a version's features activates it; the error names the last of them, the one the version originally came with
+      val barrierByVersion: Map[StdLibVersion, Either[ActivationError, T]] =
+        RideVersionProvider.actualVersionByFeature
+          .groupMap(_._2)(_._1)
+          .view
+          .mapValues { features =>
+            features.map(activationBarrier(_)).find(_.isRight).getOrElse(activationBarrier(features.last))
+          }
+          .toMap
 
       def scriptVersionActivation(sc: Script): Either[ActivationError, T] = sc.stdLibVersion match {
-        case V1 | V2 | V3 if sc.containsArray => barrierByVersion(V4)
-        case V1 | V2 if sc.containsBlockV2()  => barrierByVersion(V3)
-        case V1 | V2                          => Right(tx)
-        case V3 | V4 | V5 | V6 | V7 | V8 | V9 => barrierByVersion(sc.stdLibVersion)
+        case V1 | V2 | V3 if sc.containsArray       => barrierByVersion(V4)
+        case V1 | V2 if sc.containsBlockV2()        => barrierByVersion(V3)
+        case V1 | V2                                => Right(tx)
+        case V3 | V4 | V5 | V6 | V7 | V8 | V9 | V10 => barrierByVersion(sc.stdLibVersion)
       }
 
       def oldScriptVersionDeactivation(sc: Script): Either[ActivationError, Unit] = sc.stdLibVersion match {

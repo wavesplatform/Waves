@@ -184,10 +184,11 @@ class Docker(
         connectedPeers <- node.connectedPeers
         _ <- {
           val connectedAddresses = connectedPeers.map(_.address.replaceAll("""^.*/([\d\.]+).+$""", "$1")).sorted
-          log.debug(s"Looking for ${address.getHostName} in $connectedAddresses")
-          if (connectedAddresses.contains(address.getHostName)) Future.successful(())
+          val expectedAddress   = address.getAddress.getHostAddress
+          log.debug(s"Looking for $expectedAddress in $connectedAddresses")
+          if (connectedAddresses.contains(expectedAddress)) Future.successful(())
           else {
-            log.debug(s"Not found ${address.getHostName}, retrying")
+            log.debug(s"Not found $expectedAddress, retrying")
             connectToOne(address)
           }
         }

@@ -1,0 +1,37 @@
+{
+  funcs: [
+    {
+      name: "mlDsa44Verify"
+      params: [ "ByteVector", "ByteVector", "ByteVector" ]
+      doc: "Verifies a pure ML-DSA-44 signature with an empty context. Returns false for invalid signatures or incorrect key or signature lengths."
+      paramsDoc: [
+        "Message (up to 150 KiB)."
+        "Raw signature (2420 bytes)."
+        "Raw public key (1312 bytes)."
+      ]
+      complexity: 250
+    }
+    {
+      name: "mlDsa65Verify"
+      params: [ "ByteVector", "ByteVector", "ByteVector" ]
+      doc: "Verifies a pure ML-DSA-65 signature with an empty context. Returns false for invalid signatures or incorrect key or signature lengths."
+      paramsDoc: [
+        "Message (up to 150 KiB)."
+        "Raw signature (3309 bytes)."
+        "Raw public key (1952 bytes)."
+      ]
+      complexity: 350
+    }
+    {
+      name: "mlDsa87Verify"
+      params: [ "ByteVector", "ByteVector", "ByteVector" ]
+      doc: "Verifies a pure ML-DSA-87 signature with an empty context. Returns false for invalid signatures or incorrect key or signature lengths."
+      paramsDoc: [
+        "Message (up to 150 KiB)."
+        "Raw signature (4627 bytes)."
+        "Raw public key (2592 bytes)."
+      ]
+      complexity: 450
+    }
+  ]
+}

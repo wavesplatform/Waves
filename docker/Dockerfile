@@ -30,10 +30,8 @@ RUN groupadd -r waves --gid=999; \
 # would force BuildKit to materialize the merged --link layers instead of ending the build with them.
 WORKDIR $WVDATA
 
-# `sbt stageForDocker` lays the node and grpc-server files out under target/: third-party jars in lib/, the ones that
-# exist per platform in native/<arch>/, Waves' own jars and scripts in app/. Copying them as separate layers keeps the
-# big one cached across builds that only changed Waves code, and copying (rather than unpacking a tarball in a RUN)
-# needs no emulation on a cross-platform build. Nothing is downloaded at build time.
+# `sbt stageForDocker` puts common dependencies in lib/, per-platform Conscrypt in native/<arch>/, and Waves' own
+# jars and scripts in app/. Separate layers keep dependencies cached across Waves-only changes.
 # --chmod: the node runs as waves, and stageForDocker never refreshes the mode of a staged file it considers unchanged,
 # so a stale 0600 jar in docker/target would otherwise reach the image unreadable. X keeps directories and scripts executable.
 COPY --link --chmod=u=rwX,go=rX target/lib $WAVES_INSTALL_PATH/lib

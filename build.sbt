@@ -288,20 +288,9 @@ commands += Command.command("packageAll") { state =>
   "node / assembly" :: "ride-runner / assembly" :: "buildDebPackages" :: "stageForDocker" :: state
 }
 
-// The image runs on Linux only, so the cross-platform jars the universal package carries are ~90MB it would transfer
-// and throw away: conscrypt is the crypto provider for the platforms the image is not, and the Linux-only rocksdb and
-// Corretto builds are staged in their place (see stageForDocker below).
-lazy val dockerExcludedJars = Seq("AmazonCorrettoCryptoProvider", "conscrypt", "rocksdbjni")
-
-// Corretto ships one jar per platform and the image needs the one matching its own, so they are staged under the
-// name docker gives that platform in TARGETARCH and the Dockerfile copies just that directory.
-lazy val dockerCorrettoArchs = Map("linux-x86_64" -> "amd64", "linux-aarch_64" -> "arm64")
-
-// A configuration of its own, because a dependency reachable from node - Optional included - is packaged into the
-// release tarball and the deb, which ship the cross-platform rocksdb jar on purpose.
-lazy val DockerNative = config("docker-native")
-ivyConfigurations += DockerNative
-libraryDependencies += Dependencies.rocksdbForLinux % DockerNative
+// Keep native packaging dependencies off the portable artifacts' classpaths.
+ivyConfigurations += Dependencies.LinuxNative
+libraryDependencies ++= (Dependencies.rocksdbForLinux +: Dependencies.conscryptForLinux).map(_ % Dependencies.LinuxNative)
 
 lazy val stageForDocker = taskKey[Unit]("Stage node and grpc-server files into docker/target, the image build context")
 // Uncached: docker/target is outside sbt's tracked outputs, so a cache hit would skip the copy and leave it stale or empty.
@@ -315,25 +304,29 @@ stageForDocker := Def.uncached {
     conv.toPath(ref).toFile -> path
   }
 
-  val corretto = universal.flatMap { case (file, path) =>
-    dockerCorrettoArchs.collectFirst {
-      case (classifier, arch) if path.contains("AmazonCorrettoCryptoProvider") && path.contains(s"-$classifier.") =>
-        file -> dest / "native" / arch / path.stripPrefix("lib/")
-    }
+  val native = update.value
+  val rocksdb = native
+    .select(
+      configurationFilter(Dependencies.LinuxNative.name),
+      moduleFilter(organization = "org.rocksdb", name = "rocksdbjni"),
+      artifactFilter(classifier = "linux64")
+    )
+    .map(file => file -> dest / "lib" / s"org.rocksdb.${file.getName}")
+  val conscrypt = Dependencies.conscryptLinuxClassifiers.keys.toSeq.map { arch =>
+    val jar = Dependencies.conscryptLinuxJar(native, arch)
+    jar -> dest / "native" / arch / s"org.conscrypt.${jar.getName}"
   }
 
-  val rocksdb = update.value
-    .select(configurationFilter(DockerNative.name))
-    .map(file => file -> dest / "lib" / s"org.rocksdb.${file.getName}")
-
   val staged = universal
-    .filterNot { case (_, path) => dockerExcludedJars.exists(path.contains) }
+    .filterNot { case (_, path) =>
+      path.startsWith("lib/org.rocksdb.rocksdbjni-") || path.startsWith(s"lib/org.conscrypt.${Dependencies.conscryptUberArtifact}-")
+    }
     .map { case (file, path) =>
       val target =
         if (path.startsWith("lib/") && !path.startsWith("lib/com.wavesplatform.")) dest / "lib" / path.stripPrefix("lib/")
         else dest / "app" / path
       file -> target
-    } ++ corretto ++ rocksdb
+    } ++ rocksdb ++ conscrypt
 
   val wanted = staged.map(_._2).toSet
   if (dest.isDirectory) {
@@ -352,12 +345,40 @@ stageForDocker := Def.uncached {
   }
 }
 
-lazy val buildRIDERunnerForDocker = taskKey[Unit]("Package RIDE Runner tarball and copy it to docker/target")
+lazy val buildRIDERunnerForDocker = taskKey[Unit]("Stage the RIDE Runner tarball and native Conscrypt JARs")
 buildRIDERunnerForDocker := Def.uncached {
+  val dest = (`ride-runner` / baseDirectory).value / "docker" / "target"
+  val native = update.value
   IO.copyFile(
     fileConverter.value.toPath((`ride-runner` / Universal / packageZipTarball).value).toFile,
-    (`ride-runner` / baseDirectory).value / "docker" / "target" / s"${(`ride-runner` / name).value}.tgz"
+    dest / s"${(`ride-runner` / name).value}.tgz"
   )
+  Dependencies.conscryptLinuxClassifiers.keys.foreach { arch =>
+    IO.copyFile(Dependencies.conscryptLinuxJar(native, arch), dest / "native" / arch / "conscrypt.jar")
+  }
+}
+
+// The ForkedTestGroup limit is what makes -Dwaves.it.max-parallel-suites mean anything, and it was missing because a
+// second Global assignment of concurrentRestrictions shadowed it. Assert it rather than trust a comment.
+// Unit tests checkPR runs; the RIDE JS tests run under Vitest in ride-js-bundle
+lazy val jvmUnitTestModules = Seq[ProjectReference](`lang-tests`, `repl-jvm`, `grpc-server`, `node-tests`, `ride-runner`)
+lazy val jvmUnitTests        = ScopeFilter(inProjects(jvmUnitTestModules*))
+
+lazy val checkTestLimits = taskKey[Unit]("Fails if forked test groups lose their concurrency cap or a JVM unit test module stops forking")
+checkTestLimits := Def.uncached {
+  val inProcess = thisProject.all(jvmUnitTests).value.zip((Test / fork).all(jvmUnitTests).value).collect { case (p, false) => p.id }
+  if (inProcess.nonEmpty)
+    sys.error(s"${inProcess.mkString(", ")} must set Test / fork (forkedTests): see docs/notes/build-tooling.md")
+  val limit     = (Global / maxParallelSuites).value
+  val overLimit = Map[ConcurrentRestrictions.Tag, Int](Tags.ForkedTestGroup -> (limit + 1))
+  if ((Global / concurrentRestrictions).value.forall(_(overLimit)))
+    sys.error(
+      s"Global/concurrentRestrictions no longer caps ${Tags.ForkedTestGroup} at $limit - another assignment of that Global key has shadowed it"
+    )
+  // Forked groups inherit these tags; a Tags.Test entry would cap node-it at the per-processor Tags.Test limit instead.
+  val itTags = (`node-it` / Test / testOnly / tags).value ++ (`node-it` / Test / test / tags).value
+  if (itTags.exists(_._1 == Tags.Test))
+    sys.error(s"node-it test tasks carry ${Tags.Test} again, so its forked suites are capped by that limit, not by maxParallelSuites")
 }
 
 // The ForkedTestGroup limit is what makes -Dwaves.it.max-parallel-suites mean anything, and it was missing because a

@@ -434,8 +434,8 @@ class ExpressionCompilerV1Test extends PropSpec {
   property("Field feeAssetId is unavailable for MassTransferTransaction") {
     def expr(v: StdLibVersion) = {
       val script =
-        s"""
-           | {-# STDLIB_VERSION ${v.id}    #-}
+        f"""
+           | {-# STDLIB_VERSION ${v.id}%-2d   #-}
            | {-# CONTENT_TYPE   EXPRESSION #-}
            |
            | match tx {

@@ -13,6 +13,9 @@ enablePlugins(
 
 libraryDependencies ++= Dependencies.rideRunner.value
 
+// The Docker image installs the platform classifier at this path.
+scriptClasspath += "conscrypt.jar"
+
 inConfig(Compile)(
   Seq(
     // Affects sbt-native-packager

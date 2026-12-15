@@ -2,12 +2,13 @@ package com.wavesplatform.utils
 
 import com.google.common.io.ByteStreams
 import com.wavesplatform.account.{KeyPair, PKKeyPair, PrivateKey, PublicKey}
+import com.wavesplatform.api.http.DebugApiRoute
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.explicitGet
 import com.wavesplatform.common.utils.{Base58, Base64, FastBase58}
 import com.wavesplatform.crypto.bls.{BlsKeyPair, BlsSignature}
 import com.wavesplatform.crypto.{P256Curve, Sha256}
-import com.wavesplatform.database.RDB
+import com.wavesplatform.database.{RDB, RocksDBWriter}
 import com.wavesplatform.features.EstimatorProvider.*
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.lang.script.{Script, ScriptReader}
@@ -17,24 +18,36 @@ import com.wavesplatform.transaction.TransactionFactory
 import com.wavesplatform.transaction.smart.script.ScriptCompiler
 import com.wavesplatform.wallet.Wallet
 import com.wavesplatform.{Application, Version}
+import org.bouncycastle.crypto.generators.MLDSAKeyPairGenerator
+import org.bouncycastle.crypto.params.{
+  MLDSAKeyGenerationParameters,
+  MLDSAParameters,
+  MLDSAPrivateKeyParameters,
+  MLDSAPublicKeyParameters,
+  ParametersWithRandom
+}
+import org.bouncycastle.crypto.signers.MLDSASigner
 import play.api.libs.json.{JsObject, Json}
 import scopt.OParser
 
 import java.io.{ByteArrayInputStream, File, FileInputStream, FileOutputStream}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Paths}
+import java.security.SecureRandom
 import java.util
 import scala.annotation.nowarn
-import scala.util.{Random, Try}
+import scala.util.{Random, Try, Using}
 
 object UtilApp {
   enum Mode {
-    case CompileScript, DecompileScript, SignBytes, VerifySignature, CreateKeyPair, Hash, SerializeTx, SignTx, SmokeTest, TruncateCF
+    case CompileScript, DecompileScript, SignBytes, VerifySignature, CreateKeyPair, Hash, SerializeTx, SignTx, SmokeTest, TruncateCF, RollbackTo,
+      StateHash, CompactTxMeta, SignMlDsa, CreateMlDsaKeyPair
   }
 
   case class CompileOptions(assetScript: Boolean = false)
   case class VerifyOptions(publicKey: PublicKey = null.asInstanceOf[PublicKey], signature: ByteStr = ByteStr.empty, checkWeakPk: Boolean = false)
   case class HashOptions(mode: String = "fast")
+  case class MlDsaOptions(level: Option[Int] = None, privateKeySeed: Option[Array[Byte]] = None)
   case class SignTxOptions(signerAddress: String = "", currentHeight: Height = Height(1), finalityActivationHeight: Option[Height] = None)
   case class KeyPairOptions(seedType: String = "account", nonce: Int = 0)
 
@@ -56,7 +69,10 @@ object UtilApp {
       verifyOptions: VerifyOptions = VerifyOptions(),
       hashOptions: HashOptions = HashOptions(),
       keyPairOptions: KeyPairOptions = KeyPairOptions(),
-      columnFamily: String = ""
+      mlDsaOptions: MlDsaOptions = MlDsaOptions(),
+      bindPopToSender: Boolean = false,
+      columnFamily: String = "",
+      height: Option[Height] = None
   )
 
   private def maybeFindKeyPair(cmd: Command): Either[ValidationError, KeyPair] = {
@@ -65,6 +81,13 @@ object UtilApp {
     cmd.signOptions match {
       case signerAddress: String => Wallet(walletSettings).findPrivateKey(signerAddress)
       case kp: KeyPair           => Right(kp)
+    }
+  }
+
+  private def withRocksDBWriter[A](cmd: Command)(f: RocksDBWriter => A): A = {
+    val settings = Application.loadApplicationConfig(cmd.configFile.map(new File(_)))
+    Using.resource(RDB.open(settings.dbSettings)) { rdb =>
+      Using.resource(RocksDBWriter(rdb, settings.blockchainSettings, settings.dbSettings, settings.enableLightMode))(f)
     }
   }
 
@@ -79,9 +102,20 @@ object UtilApp {
         case Mode.CreateKeyPair   => Actions.doCreateKeyPair(cmd, inBytes)
         case Mode.Hash            => Actions.doHash(cmd, inBytes)
         case Mode.SerializeTx     => Actions.doSerializeTx(inBytes)
-        case Mode.SignTx          => maybeFindKeyPair(cmd).flatMap(Actions.doSignTx(_, inBytes))
+        case Mode.SignTx          => maybeFindKeyPair(cmd).flatMap(Actions.doSignTx(_, inBytes, cmd.bindPopToSender))
         case Mode.SmokeTest       => Actions.doSmokeTest()
         case Mode.TruncateCF      => Actions.doTruncateCF(Application.loadApplicationConfig(cmd.configFile.map(new File(_))), cmd.columnFamily)
+        case Mode.RollbackTo      => cmd.height.toRight("Height is required").flatMap(h => withRocksDBWriter(cmd)(Actions.doRollbackTo(_, h)))
+        case Mode.StateHash       => withRocksDBWriter(cmd)(Actions.doStateHash(_, cmd.height))
+        case Mode.CompactTxMeta   => Actions.doCompactTxMeta(Application.loadApplicationConfig(cmd.configFile.map(new File(_))))
+        case Mode.SignMlDsa =>
+          for {
+            level <- cmd.mlDsaOptions.level.toRight("ML-DSA level is required")
+            seed  <- cmd.mlDsaOptions.privateKeySeed.toRight("ML-DSA private key seed is required")
+            sig   <- Actions.doSignMlDsa(level, seed, inBytes)
+          } yield sig
+        case Mode.CreateMlDsaKeyPair =>
+          cmd.mlDsaOptions.level.toRight("ML-DSA level is required").flatMap(Actions.doCreateMlDsaKeyPair)
       }
 
       result match {
@@ -96,6 +130,13 @@ object UtilApp {
 
     val builder = OParser.builder[Command]
     import builder.*
+
+    val bindPopToSenderOpt = opt[Unit]("bind-pop-to-sender")
+      .text("Bind a CommitToGeneration's proof of possession to its sender, required once Finality Improvements (27) is activated")
+      .action((_, c) => c.copy(bindPopToSender = true))
+
+    val mlDsaLevelValidation = (level: Int) =>
+      if (Set(44, 65, 87).contains(level)) success else failure("Invalid ML-DSA level. Expected 44, 65, or 87")
 
     OParser.sequence(
       programName("waves util"),
@@ -151,6 +192,30 @@ object UtilApp {
         )
         .action((_, c) => c.copy(mode = Mode.Hash)),
       cmd("crypto").children(
+        cmd("sign-mldsa")
+          .children(
+            opt[Int]("level")
+              .required()
+              .text("ML-DSA parameter set (44, 65, or 87)")
+              .validate(mlDsaLevelValidation)
+              .action((level, c) => c.copy(mlDsaOptions = c.mlDsaOptions.copy(level = Some(level)))),
+            opt[String]("private-key-seed")
+              .required()
+              .text("Base58-encoded 32-byte ML-DSA private key seed")
+              .action((s, c) => c.copy(mlDsaOptions = c.mlDsaOptions.copy(privateKeySeed = Some(Base58.decode(s)))))
+          )
+          .text("Sign input bytes with an ML-DSA private key seed")
+          .action((_, c) => c.copy(mode = Mode.SignMlDsa)),
+        cmd("create-mldsa-keys")
+          .children(
+            opt[Int]("level")
+              .required()
+              .text("ML-DSA parameter set (44, 65, or 87)")
+              .validate(mlDsaLevelValidation)
+              .action((level, c) => c.copy(mlDsaOptions = c.mlDsaOptions.copy(level = Some(level))))
+          )
+          .text("Generate an ML-DSA key pair")
+          .action((_, c) => c.copy(mode = Mode.CreateMlDsaKeyPair, inputData = Input.Str(""))),
         cmd("sign")
           .children(
             opt[String]('k', "private-key")
@@ -203,7 +268,8 @@ object UtilApp {
             opt[String]("signer-address")
               .abbr("sa")
               .text("Signer address (requires corresponding key in wallet.dat)")
-              .action((a, c) => c.copy(signOptions = a))
+              .action((a, c) => c.copy(signOptions = a)),
+            bindPopToSenderOpt
           ),
         cmd("sign-with-sk")
           .text("Sign JSON transaction with private key")
@@ -212,7 +278,8 @@ object UtilApp {
             opt[String]("private-key")
               .abbr("sk")
               .text("Private key")
-              .action((a, c) => c.copy(signOptions = PKKeyPair(PrivateKey(Base58.decode(a)))))
+              .action((a, c) => c.copy(signOptions = PKKeyPair(PrivateKey(Base58.decode(a))))),
+            bindPopToSenderOpt
           )
       ),
       cmd("smoke").action((_, c) => c.copy(mode = Mode.SmokeTest, inputData = Input.Str(""))),
@@ -229,6 +296,31 @@ object UtilApp {
               case cf => failure(s"Column family $cf can not be truncated, expected one of ${RDB.NonEssentialColumnFamilies.mkString(", ")}")
             }
         ),
+      cmd("rollback-to")
+        .text("Rolls the node state back to the given height (not below the safe rollback height); the node must be stopped")
+        .action((_, c) => c.copy(mode = Mode.RollbackTo, inputData = Input.Str("")))
+        .children(
+          arg[Int]("<height>")
+            .text("Target height")
+            .required()
+            .validate(h => if (h > 0) success else failure("Height must be positive"))
+            .action((h, c) => c.copy(height = Some(Height(h))))
+        ),
+      cmd("state-hash")
+        .text("Prints the debug state hash JSON (requires waves.db.store-state-hashes); the node must be stopped")
+        .action((_, c) => c.copy(mode = Mode.StateHash, inputData = Input.Str("")))
+        .children(
+          arg[Int]("<height>")
+            .text("Height, defaults to the top persisted height")
+            .optional()
+            .validate(h => if (h > 0) success else failure("Height must be positive"))
+            .action((h, c) => c.copy(height = Some(Height(h))))
+        ),
+      cmd("compact-tx-meta")
+        .text(
+          s"Compacts the whole ${RDB.TxMetaCF} column family, whose auto compactions are disabled. The node must be stopped; needs free disk space about the current ${RDB.TxMetaCF} size"
+        )
+        .action((_, c) => c.copy(mode = Mode.CompactTxMeta, inputData = Input.Str(""))),
       help("help").hidden(),
       checkConfig(_.mode match {
         case null => failure("Command should be provided")
@@ -237,8 +329,46 @@ object UtilApp {
     )
   }
 
-  private object Actions {
+  private[utils] object Actions {
     type ActionResult = Either[String, Array[Byte]]
+
+    private def mlDsaParameters(level: Int): Either[String, MLDSAParameters] = level match {
+      case 44 => Right(MLDSAParameters.ml_dsa_44)
+      case 65 => Right(MLDSAParameters.ml_dsa_65)
+      case 87 => Right(MLDSAParameters.ml_dsa_87)
+      case _  => Left(s"Invalid ML-DSA level: $level. Expected 44, 65, or 87")
+    }
+
+    def doSignMlDsa(level: Int, privateKeySeed: Array[Byte], data: Array[Byte]): ActionResult =
+      for {
+        parameters <- mlDsaParameters(level)
+        _          <- Either.cond(privateKeySeed.length == 32, (), "ML-DSA private key seed must be exactly 32 bytes")
+        signature <- Try {
+          val privateKey = new MLDSAPrivateKeyParameters(parameters, privateKeySeed)
+          val signer     = new MLDSASigner
+          signer.init(true, new ParametersWithRandom(privateKey, new SecureRandom))
+          signer.update(data, 0, data.length)
+          signer.generateSignature()
+        }.toEither.left.map(_.getMessage)
+      } yield signature
+
+    def doCreateMlDsaKeyPair(level: Int): ActionResult =
+      mlDsaParameters(level).flatMap { parameters =>
+        Try {
+          val generator = new MLDSAKeyPairGenerator
+          generator.init(new MLDSAKeyGenerationParameters(new SecureRandom, parameters))
+          val keys           = generator.generateKeyPair()
+          val privateKeySeed = keys.getPrivate.asInstanceOf[MLDSAPrivateKeyParameters].getSeed
+          val publicKey      = keys.getPublic.asInstanceOf[MLDSAPublicKeyParameters].getEncoded
+          Json.toBytes(
+            Json.obj(
+              "algorithm"      -> s"ML-DSA-$level",
+              "privateKeySeed" -> Base58.encode(privateKeySeed),
+              "publicKey"      -> Base58.encode(publicKey)
+            )
+          )
+        }.toEither.left.map(_.getMessage)
+      }
 
     @nowarn("cat=deprecation")
     def doCompile(settings: WavesSettings)(c: Command, str: Array[Byte]): ActionResult = {
@@ -303,19 +433,34 @@ object UtilApp {
         .map(_.toString)
         .map(_.bytes())
 
-    def doSignTx(signerKeyPair: KeyPair, data: Array[Byte]): ActionResult = {
+    def doSignTx(signerKeyPair: KeyPair, data: Array[Byte], bindPopToSender: Boolean): ActionResult = {
       import cats.syntax.either.*
 
       TransactionFactory
-        .parseRequestAndSign(Json.parse(data).as[JsObject], signerKeyPair, None)
+        .parseRequestAndSign(Json.parse(data).as[JsObject], signerKeyPair, None, bindPopToSender)
         .leftMap(_.toString)
         .map(_.json().toString().getBytes())
     }
 
-    def doTruncateCF(settings: WavesSettings, cfName: String): ActionResult =
-      Try(RDB.truncateColumnFamily(settings.dbSettings, cfName)).toEither.left
-        .map(_.toString)
-        .map(_ => Array.emptyByteArray)
+    private def runUnit(f: => Unit): ActionResult = Try(f).toEither.left.map(_.toString).map(_ => Array.emptyByteArray)
+
+    def doTruncateCF(settings: WavesSettings, cfName: String): ActionResult = runUnit(RDB.truncateColumnFamily(settings.dbSettings, cfName))
+
+    def doCompactTxMeta(settings: WavesSettings): ActionResult = runUnit(RDB.compactTxMeta(settings.dbSettings))
+
+    def doStateHash(db: RocksDBWriter, height: Option[Height]): ActionResult = {
+      val h = height.getOrElse(Height(db.height))
+      DebugApiRoute
+        .stateHashJson(db, db, h.toInt)
+        .toRight(s"No state hash at height $h")
+        .map(Json.toBytes)
+    }
+
+    def doRollbackTo(db: RocksDBWriter, height: Height): ActionResult =
+      for {
+        _ <- Either.cond(height.toInt < db.height, (), s"Height $height is not below the current height ${db.height}")
+        _ <- db.rollbackTo(height)
+      } yield s"Rolled back to height ${db.height}\n".utf8Bytes
 
     def doSmokeTest(): ActionResult = {
       val message = Base64.decode(
@@ -326,6 +471,7 @@ object UtilApp {
       val publicKey = Base64.decode("KdU/1vG5aM0TC1WRHYmV8ByD6oabSRj7vHVvqIWYn0h60Ihc/FT/NvVgBTMG8rnVnEF+AeojruMo22LjhGDo7A==")
       require(util.Arrays.equals(hash, Sha256.hash(message)), "hash mismatch")
       require(P256Curve.verify(message, signature, publicKey).explicitGet(), "invalid signature")
+      SgxCertificateSmokeTest.run()
 
       val blsSK1bs = new Array[Byte](32)
       Random.nextBytes(blsSK1bs)

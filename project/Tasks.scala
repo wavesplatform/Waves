@@ -5,7 +5,6 @@ import sbt.Keys.{baseDirectory, sourceManaged, target}
 import sbt.{Def, IO, *}
 
 import java.io.File
-import java.nio.file.{Files, Paths}
 import scala.jdk.CollectionConverters.*
 import complete.DefaultParsers.*
 
@@ -13,17 +12,25 @@ object Tasks {
   val mapper = new ObjectMapper() with ClassTagExtensions
   mapper.registerModule(DefaultScalaModule)
 
+  private val docParents = Map(10 -> 9)
+
+  private def functionDocs(baseLangDir: String, version: Int): Seq[(FuncSourceData, String)] = {
+    val dir = new File(s"$baseLangDir/doc/v$version/funcs")
+    docParents.get(version).toSeq.flatMap(functionDocs(baseLangDir, _)) ++ dir.listFiles().toSeq.flatMap { path =>
+      val json = JsonValue.readHjson(IO.read(path)).asObject().toString
+      val category = path.getName.split('.').head
+      mapper.readValue[Map[String, List[FuncSourceData]]](json).head._2.map(_ -> category)
+    }
+  }
+
   lazy val listComplexFunctions = Def.inputTask {
     val version = (' ' ~> NatBasic).parsed
     val baseLangDir = baseDirectory.value.getParentFile.getAbsolutePath
 
     val complexFuncs = for {
-      path <- Files.list(Paths.get(s"$baseLangDir/doc/v$version/funcs")).iterator().asScala
-      json = JsonValue.readHjson(Files.newBufferedReader(path)).asObject().toString
-      func <- mapper.readValue[Map[String, List[FuncSourceData]]](json).head._2
+      (func, _) <- functionDocs(baseLangDir, version)
       if func.complexity > 1
     } yield s"${func.name};${func.complexity};${func.params.mkString(",")}"
-
 
     val targetFile = ((Compile / target).value / s"complex-functions-v$version.csv")
     IO.write(targetFile, complexFuncs.mkString("\n").getBytes("utf-8"))
@@ -130,26 +137,20 @@ object Tasks {
           )
       )
 
-    def readFuncs(version: Int): String = {
-      val funcs = for {
-        path <- Files.list(Paths.get(s"$baseLangDir/doc/v$version/funcs")).iterator.asScala
-        json = JsonValue.readHjson(Files.newBufferedReader(path)).asObject().toString
-        funcs <- mapper.readValue[Map[String, List[FuncSourceData]]](json).head._2
-        category = path.getName(path.getNameCount - 1).toString.split('.').head
-      } yield (funcs, category)
-
-      buildCategorizedFuncsStr(funcs.toSeq, version)
-    }
+    def readFuncs(version: Int): String =
+      buildCategorizedFuncsStr(functionDocs(baseLangDir, version), version)
 
     def readVars(version: Int): String = {
-      val vars = mapper.readValue[Map[String, List[VarSourceData]]](new File(s"$baseLangDir/doc/v$version/vars.json")).head._2
+      val sourceVersion = docParents.getOrElse(version, version)
+      val vars = mapper.readValue[Map[String, List[VarSourceData]]](new File(s"$baseLangDir/doc/v$sourceVersion/vars.json")).head._2
       buildVarsStr(vars, version)
     }
 
-    def readTypeData(ver: String): String = {
-      val typesJson = JsonValue.readHjson(Files.newBufferedReader(Paths.get(s"$baseLangDir/doc/v$ver/types.hjson"))).asObject().toString
-      val types     = mapper.readValue[Map[String, List[TypeSourceData]]](typesJson).head._2
-      buildTypesStr(types, ver)
+    def readTypeData(version: Int): String = {
+      val sourceVersion = docParents.getOrElse(version, version)
+      val typesJson = JsonValue.readHjson(IO.read(new File(s"$baseLangDir/doc/v$sourceVersion/types.hjson"))).asObject().toString
+      val types = mapper.readValue[Map[String, List[TypeSourceData]]](typesJson).head._2
+      buildTypesStr(types, version.toString)
     }
 
     val docFolderR = "^v(\\d+)$".r
@@ -165,7 +166,7 @@ object Tasks {
     val fromV3VarDefs         = (3 to currentRideVersion).map(v => s"lazy val varsV$v = ${readVars(v)}").mkString("\n")
     val fromV3Vars            = (3 to currentRideVersion).map(v => s"varsV$v").mkString(" ++ ")
     val fromV3Funcs           = (3 to currentRideVersion).map(v => s"funcsV$v").mkString(" ++ ")
-    val types                 = (1 to currentRideVersion).map(v => readTypeData(v.toString)).mkString(" ++ ")
+    val types                 = (1 to currentRideVersion).map(readTypeData).mkString(" ++ ")
 
     val sourceStr =
       s"""

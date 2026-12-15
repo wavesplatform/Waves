@@ -131,8 +131,6 @@ object Blockchain {
     def lastBlockHeader: Option[SignedBlockHeader] = blockchain.blockHeader(blockchain.height)
     def lastBlockId: Option[BlockId]               = lastBlockHeader.map(_.id())
     def lastBlockTimestamp: Option[Long]           = lastBlockHeader.map(_.header.timestamp)
-    def lastBlockIds(maxRollbackLength: Int): Seq[ByteStr] =
-      (blockchain.height to blockchain.finalizedHeightOrFallback(maxRollbackLength).toInt by -1).flatMap(blockId)
 
     def resolveAlias(aoa: AddressOrAlias): Either[ValidationError, Address] =
       (aoa: @unchecked) match {
@@ -216,6 +214,9 @@ object Blockchain {
     def isFeatureActivated(feature: BlockchainFeature, height: Int = blockchain.height): Boolean =
       blockchain.activatedFeatures.get(feature.id).exists(_ <= Height(height))
 
+    def isFinalityImprovementsActivated(height: Int = blockchain.height): Boolean =
+      isFeatureActivated(BlockchainFeatures.FinalityImprovements, height) || isFeatureActivated(BlockchainFeatures.RideV10, height)
+
     def activatedFeaturesAt(height: Int): Set[Short] =
       blockchain.activatedFeatures.collect {
         case (featureId, activationHeight) if Height(height) >= activationHeight => featureId
@@ -272,6 +273,16 @@ object Blockchain {
       blockchain
         .featureActivationHeight(BlockchainFeatures.LightNode)
         .exists(Height(height) >= _ + blockchain.settings.functionalitySettings.lightNodeBlockFieldsAbsenceInterval)
+
+    // Came with whichever of these features activates first
+    def strictEthSignatureChecks: Boolean =
+      Seq(
+        BlockchainFeatures.DeterministicFinality,
+        BlockchainFeatures.AdjustedBlockRewardDistribution,
+        BlockchainFeatures.FinalityImprovements,
+        BlockchainFeatures.RideV10
+      )
+        .exists(isFeatureActivated(_))
 
     // AdjustedBlockRewardDistribution supersedes BoostBlockReward: the block reward it votes on is already the full amount issued per block
     def blockRewardBoost(height: Height): Int =

@@ -4,6 +4,7 @@ import cats.syntax.either.*
 import com.wavesplatform.common.utils.{Base58, Base64}
 import com.wavesplatform.lang.v1.BaseGlobal
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.Rounding
+import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.MlDsa
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA.DigestAlgorithm
 
 import java.math.{BigInteger, BigDecimal as BD}
@@ -53,6 +54,9 @@ object Global extends BaseGlobal {
         }
         .map(_.result())
   }
+
+  override def mlDsaVerify(algorithm: MlDsa, message: Array[Byte], signature: Array[Byte], publicKey: Array[Byte]): Boolean =
+    impl.Global.mlDsaVerify(algorithm.level, toBuffer(message), toBuffer(signature), toBuffer(publicKey))
 
   def curve25519verify(message: Array[Byte], sig: Array[Byte], pub: Array[Byte]): Boolean =
     impl.Global.curve25519verify(toBuffer(message), toBuffer(sig), toBuffer(pub))

@@ -9,9 +9,12 @@ import com.wavesplatform.crypto.{Blake2b256, Curve25519, Keccak256, P256Curve, S
 import com.wavesplatform.lang.v1.BaseGlobal
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.Rounding
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA
+import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.MlDsa
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA.DigestAlgorithm
 import com.wavesplatform.zwaves.bls12.Groth16 as Bls12Groth16
 import com.wavesplatform.zwaves.bn256.Groth16 as Bn256Groth16
+import org.bouncycastle.crypto.params.{MLDSAParameters, MLDSAPublicKeyParameters}
+import org.bouncycastle.crypto.signers.MLDSASigner
 import org.web3j.crypto.Sign
 import org.web3j.crypto.Sign.SignatureData
 
@@ -58,6 +61,18 @@ object Global extends BaseGlobal {
   private def findThrowableCause(th: Throwable): Throwable =
     if (th.getCause == null) th
     else findThrowableCause(th.getCause)
+
+  override def mlDsaVerify(algorithm: MlDsa, message: Array[Byte], signature: Array[Byte], publicKey: Array[Byte]): Boolean = {
+    val parameters = algorithm match {
+      case MlDsa.MlDsa44 => MLDSAParameters.ml_dsa_44
+      case MlDsa.MlDsa65 => MLDSAParameters.ml_dsa_65
+      case MlDsa.MlDsa87 => MLDSAParameters.ml_dsa_87
+    }
+    val verifier = new MLDSASigner
+    verifier.init(false, new MLDSAPublicKeyParameters(parameters, publicKey))
+    verifier.update(message, 0, message.length)
+    verifier.verifySignature(signature)
+  }
 
   def curve25519verify(message: Array[Byte], sig: Array[Byte], pub: Array[Byte]): Boolean =
     Curve25519.verify(sig, message, pub)

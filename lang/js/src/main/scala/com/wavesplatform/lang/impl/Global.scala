@@ -10,6 +10,7 @@ import scala.scalajs.js.{Object, Promise, native}
 @native
 @JSGlobalScope
 object Global extends Object {
+  def mlDsaVerify(level: Int, message: ArrayBuffer, sig: ArrayBuffer, pub: ArrayBuffer): Boolean         = native
   def curve25519verify(message: ArrayBuffer, sig: ArrayBuffer, pub: ArrayBuffer): Boolean                = native
   def rsaVerify(alg: DigestAlgorithm, message: ArrayBuffer, sig: ArrayBuffer, pub: ArrayBuffer): Boolean = native
   def keccak256(message: ArrayBuffer): ArrayBuffer                                                       = native

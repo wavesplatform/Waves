@@ -75,7 +75,7 @@ case class Order(
     (version >= Order.V4 || priceMode == OrderPriceMode.Default) :| s"price mode should be default for V$version" &&
     (orderAuthentication match {
       case OrderAuthentication.OrderProofs(_, proofs) =>
-        Proofs.validate(proofs).fold(e => Validation.failure(e.toString), _ => Validation.success)
+        Proofs.validate(proofs, Proofs.MaxProofSize).fold(e => Validation.failure(e.toString), _ => Validation.success)
       case _ => Validation.success
     }) &&
     (attachment.isEmpty || version >= Order.V4) :| "non-empty attachment field is allowed only for version >= V4" &&

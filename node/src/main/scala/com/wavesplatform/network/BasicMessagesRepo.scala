@@ -15,7 +15,7 @@ import com.wavesplatform.network.message.Message.*
 import com.wavesplatform.protobuf.block.{PBBlock, PBBlocks, PBMicroBlocks, SignedMicroBlock, EndorseBlock as PBEndorseBlock}
 import com.wavesplatform.protobuf.snapshot.{BlockSnapshot as PBBlockSnapshot, MicroBlockSnapshot as PBMicroBlockSnapshot}
 import com.wavesplatform.protobuf.transaction.{PBSignedTransaction, PBTransactions}
-import com.wavesplatform.transaction.{DataTransaction, EthereumTransaction, Transaction, TransactionParsers}
+import com.wavesplatform.transaction.{DataTransaction, EthereumTransaction, Proofs, Transaction, TransactionParsers}
 import io.netty.channel.ChannelHandler.Sharable
 
 import java.net.{InetAddress, InetSocketAddress}
@@ -328,8 +328,8 @@ object PBMicroBlockSpec extends MessageSpec[MicroBlockResponse] {
 object PBTransactionSpec extends MessageSpec[Transaction] {
   override val messageCode: MessageCode = 31: Byte
 
-  // 624 + DataTransaction.MaxProtoBytes + 5 + 100 // Signed (8 proofs) PBTransaction + max DataTransaction.DataEntry + max proto serialization meta + gap
-  override val maxLength: Int = (DataTransaction.MaxBytes * 1.2).toInt
+  // Preserve the data and protobuf overhead allowance, adding proof payload growth and one extra length byte per proof.
+  override val maxLength: Int = (DataTransaction.MaxBytes * 1.2).toInt + Proofs.MaxProofs * (Proofs.MaxProofSizeRideV10 - Proofs.MaxProofSize + 1)
 
   override def deserializeData(bytes: Array[MessageCode]): Try[Transaction] =
     PBTransactions.tryToVanilla(PBSignedTransaction.parseFrom(bytes))

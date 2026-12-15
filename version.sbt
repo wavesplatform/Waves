@@ -1,1 +1,1 @@
-git.baseVersion := "1.6.7"
+git.baseVersion := "1.7.0"

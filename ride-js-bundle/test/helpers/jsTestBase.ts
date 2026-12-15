@@ -13,9 +13,10 @@ export const V6 = 6;
 export const V7 = 7;
 export const V8 = 8;
 export const V9 = 9;
+export const V10 = 10;
 
 // Mirrors DirectiveDictionary[StdLibVersion].all (all defined library versions).
-export const allStdLibVersions: number[] = [V1, V2, V3, V4, V5, V6, V7, V8, V9];
+export const allStdLibVersions: number[] = [V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
 
 export interface DAppComplexitiesResult {
   complexity: number;

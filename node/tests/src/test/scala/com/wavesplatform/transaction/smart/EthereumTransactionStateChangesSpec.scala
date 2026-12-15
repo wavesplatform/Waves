@@ -2,6 +2,10 @@ package com.wavesplatform.transaction.smart
 
 import com.wavesplatform.api.common.TransactionMeta
 import com.wavesplatform.db.WithDomain
+import com.wavesplatform.lang.v1.FunctionHeader
+import com.wavesplatform.lang.v1.compiler.Terms.FUNCTION_CALL
+import com.wavesplatform.lang.v1.serialization.SerdeV1
+import com.wavesplatform.protobuf.Amount
 import com.wavesplatform.state.StringDataEntry
 import com.wavesplatform.state.TxMeta.Status
 import com.wavesplatform.test.FlatSpec
@@ -37,15 +41,9 @@ class EthereumTransactionStateChangesSpec extends FlatSpec with WithDomain with 
     d.appendAndAssertFailed(invoke)
     d.commonApi.transactionMeta(invoke.id()) match {
       case e: TransactionMeta.Ethereum =>
-        withClue("meta should be defined")(e.meta should not be empty)
-        e.meta.get.toProtoString shouldBe """invocation {
-                                            |  function_call: "\t\001\000\000\000\adeposit\000\000\000\000"
-                                            |  payments {
-                                            |    asset_id: ""
-                                            |    amount: 100
-                                            |  }
-                                            |}
-                                            |""".stripMargin
+        val invocation = e.meta.value.payload.invocation.value
+        SerdeV1.deserializeFunctionCall(invocation.functionCall.toByteArray) shouldBe Right(FUNCTION_CALL(FunctionHeader.User("deposit"), Nil))
+        invocation.payments shouldBe Seq(Amount(amount = 100))
 
       case _ =>
         ???

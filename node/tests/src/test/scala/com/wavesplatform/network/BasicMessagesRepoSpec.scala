@@ -80,7 +80,7 @@ class BasicMessagesRepoSpec extends FreeSpec {
           Byte.MaxValue
         )
       ),
-      Seq.fill(Proofs.MaxProofs)(ByteString.copyFrom(byteArrayGen(Proofs.MaxProofSize).sample.get))
+      Seq.fill(Proofs.MaxProofs)(ByteString.copyFrom(byteArrayGen(Proofs.MaxProofSizeRideV10).sample.get))
     )
 
     val dataPBPrefix      = new ByteArrayOutputStream()
