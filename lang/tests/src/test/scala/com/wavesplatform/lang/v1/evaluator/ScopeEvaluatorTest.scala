@@ -36,7 +36,7 @@ class ScopeEvaluatorTest extends PropSpec {
   private def evaluateScope(expr: EXPR, limit: Int, newMode: Boolean, correctScope: Boolean, ec: EvaluationContext[Environment, Id]) = {
     val log       = ListBuffer[LogItem[Id]]()
     val loggedCtx = EnabledLogEvaluationContext[Environment, Id](name => value => log.append((name, value)), ec)
-    val outcome   = new ScopeEvaluator(loggedCtx, version, limit, correctScope, newMode, true, false, fixedThrownError = true).run(expr).attempt.value()
+    val outcome = new ScopeEvaluator(loggedCtx, version, limit, correctScope, newMode, true, false, fixedThrownError = true).run(expr).attempt.value()
     (outcome, log.toList)
   }
 
@@ -57,9 +57,9 @@ class ScopeEvaluatorTest extends PropSpec {
         val expected             = evaluateV2(expr, limit, newMode, correctScope, ec)
         val (outcome, actualLog) = evaluateScope(expr, limit, newMode, correctScope, ec)
         val actual: Raw = outcome match {
-          case Left(e)                               => Left((e.getMessage, limit))
-          case Right(ScopeEvaluator.Incomplete)      => Right((None, -1))
-          case Right(Left((e: ExecutionError, u)))   => Left((e.message, u))
+          case Left(e)                              => Left((e.getMessage, limit))
+          case Right(ScopeEvaluator.Incomplete(u))  => Right((None, u))
+          case Right(Left((e: ExecutionError, u)))  => Left((e.message, u))
           case Right(Right((v: EVALUATED, u: Int))) => Right((Some(v), u))
         }
         expected match {
@@ -69,16 +69,18 @@ class ScopeEvaluatorTest extends PropSpec {
           case Right((v: EVALUATED, u, log)) =>
             withClue(clue)(actual shouldBe Right((Some(v), u)))
             withClue(clue)(actualLog shouldBe log)
-          case Right(_) => withClue(clue)(actual shouldBe Right((None, -1)))
+          case Right((_, u, log)) =>
+            withClue(clue)(actual shouldBe Right((None, u)))
+            withClue(clue)(actualLog shouldBe log)
         }
       }
     }
 
-  private def sum(a: EXPR, b: EXPR)  = FUNCTION_CALL(FunctionHeader.Native(FunctionIds.SUM_LONG), List(a, b))
-  private def call(name: String)     = FUNCTION_CALL(FunctionHeader.User(name), Nil)
+  private def sum(a: EXPR, b: EXPR)                      = FUNCTION_CALL(FunctionHeader.Native(FunctionIds.SUM_LONG), List(a, b))
+  private def call(name: String)                         = FUNCTION_CALL(FunctionHeader.User(name), Nil)
   private def let(name: String, value: EXPR, body: EXPR) = BLOCK(LET(name, value), body)
 
-  property("falling back to V2 after a nested invoke replays its result without repeating its effects") {
+  property("an incomplete evaluation runs a nested invoke once in scope and check modes") {
     val invoke = compile("""invoke(Address(base58'aaa'), "read", [], [])""")
     val expr   = let("x", invoke, sum(REF("x"), CONST_LONG(1)))
     val limit  = 100
@@ -95,12 +97,40 @@ class ScopeEvaluatorTest extends PropSpec {
     unused shouldBe 0
     log should not be empty
 
-    calls = 0
+    for (check <- Seq(false, true)) {
+      calls = 0
+      val result = ScopeEvaluator
+        .applyLimitedCoeval(expr, LogExtraInfo(), limit, context, version, true, true, false, true, fixedThrownError = true, check = check)
+        .value()
+      calls shouldBe 1
+      result shouldBe Right((expr, unused, log))
+    }
+  }
+
+  property("an incomplete argument leaves complexity for later arguments and repeated references") {
+    checkAllLimits("""let a = sha256(base58'abc'); a == a""")
+    checkAllLimits("""let a = 1 != 2; a == a""")
+    checkAllLimits("""let a = if (1 != 2) then 1 else 2; a + a""")
+    checkAllLimits("""let a = (1 != 2) == (3 != 4); a == a""")
+    checkAllLimits("""let a = sha256(base58'abc'); let b = 1 + 2; size(a) + b""")
+    checkAllLimits("""size(sha256(base58'abc')) + throw("later")""")
+  }
+
+  property("scope mode neither restarts the script nor repeats completed arguments of an incomplete LET") {
+    var calls = 0
+    val counted = NativeFunction[Environment]("counted", 1L, (-7).toShort, LONG) { _ =>
+      calls += 1
+      Right(CONST_LONG(calls))
+    }
+    val ec          = ctx.evaluationContext(environment)
+    val context     = ec.copy(functions = ec.functions ++ RuntimeFunctionMap.from(Seq(counted)))
+    val countedCall = FUNCTION_CALL(counted.header, Nil)
+    val expr        = let("a", sum(countedCall, compile("""size(sha256(base58'abc'))""")), sum(REF("a"), REF("a")))
     val result = ScopeEvaluator
-      .applyLimitedCoeval(expr, LogExtraInfo(), limit, context, version, true, true, false, true, fixedThrownError = true, check = false)
+      .applyLimitedCoeval(expr, LogExtraInfo(), 4, context, version, true, true, false, false, fixedThrownError = true, check = false)
       .value()
+    result shouldBe Right((expr, 1, Nil))
     calls shouldBe 1
-    result shouldBe expected
   }
 
   property("native lookup uses the context's functions and shares its index across environments") {
@@ -118,7 +148,7 @@ class ScopeEvaluatorTest extends PropSpec {
     missing.foreach { id =>
       val header = FunctionHeader.Native(id)
       ec.functions.get(header) shouldBe None
-      val expr = FUNCTION_CALL(header, Nil)
+      val expr     = FUNCTION_CALL(header, Nil)
       val expected = CommonError(s"function '$header' not found")
       evaluateV2(expr, 10, true, true, ec).left.map { case (e, u, _) => (e, u) } shouldBe Left((expected, 10))
       evaluateScope(expr, 10, true, true, ec)._1 shouldBe Right(Left((expected, 10)))

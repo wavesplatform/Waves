@@ -446,7 +446,7 @@ object EvaluatorV2 {
     }
   }
 
-  /** Evaluates `expr` with the evaluator `ScopeEvaluator.mode` names; they agree on every result, see docs/notes/ride-evaluator.md. */
+  /** An unevaluated result signals incomplete execution. Only V2 returns a resumable partial tree. See docs/notes/ride-evaluator.md. */
   def applyLimitedCoeval(
       expr: EXPR,
       logExtraInfo: LogExtraInfo,
@@ -489,7 +489,7 @@ object EvaluatorV2 {
         )
     }
 
-  private[evaluator] def applyLimitedCoevalV2(
+  private[lang] def applyLimitedCoevalV2(
       expr: EXPR,
       logExtraInfo: LogExtraInfo,
       limit: Int,

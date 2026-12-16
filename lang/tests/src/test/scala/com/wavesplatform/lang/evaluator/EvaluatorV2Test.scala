@@ -29,9 +29,10 @@ class EvaluatorV2Test extends PropSpec with Inside {
   private val ctx         = lazyContexts((DirectiveSet(version, Account, DApp).explicitGet(), true, true, true))()
   private val environment = Common.emptyBlockchainEnvironment()
 
+  // These tests decompile the partial tree, which only V2 builds.
   private def evalEither(expr: EXPR, limit: Int, newMode: Boolean): Either[String, (EXPR, Int)] =
     EvaluatorV2
-      .applyLimitedCoeval(
+      .applyLimitedCoevalV2(
         expr,
         LogExtraInfo(),
         limit,
@@ -39,6 +40,8 @@ class EvaluatorV2Test extends PropSpec with Inside {
         version,
         correctFunctionCallScope = true,
         newMode,
+        checkConstructorArgsTypes = false,
+        enableExecutionLog = false,
         fixedThrownError = true
       )
       .value()

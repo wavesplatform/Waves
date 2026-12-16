@@ -94,19 +94,16 @@ final class RecordingEnvironment(underlying: Environment[Id], log: EnvironmentLo
   }
 }
 
-/** Answers the calls recorded in `log` from the record, in order. Once the record is used up it passes calls on to `underlying`, or throws
-  * when `strict`. A call that differs from the recorded one throws: the evaluations no longer agree.
-  */
-final class ReplayingEnvironment(underlying: Environment[Id], log: EnvironmentLog, strict: Boolean) extends Environment[Id] {
+/** Check mode requires V2 to make the same calls in the same order. */
+final class ReplayingEnvironment(underlying: Environment[Id], log: EnvironmentLog) extends Environment[Id] {
   private var next = 0
 
   // The recorded calls not replayed.
   def unreplayed: Int = log.calls.length - next
 
-  private def replay[A](method: String, args: Any*)(live: => A): A =
+  private def replay[A](method: String, args: Any*): A =
     if (next >= log.calls.length) {
-      if (strict) throw new IllegalStateException(s"Environment call $method(${args.mkString(", ")}) made beyond the recorded ones")
-      live
+      throw new IllegalStateException(s"Environment call $method(${args.mkString(", ")}) made beyond the recorded ones")
     } else {
       val call = log.calls(next)
       if (call.method != method || !EnvironmentLog.sameArgs(call.args, args))
@@ -123,32 +120,32 @@ final class ReplayingEnvironment(underlying: Environment[Id], log: EnvironmentLo
   override def multiPaymentAllowed: Boolean                 = underlying.multiPaymentAllowed
   override def txId: ByteStr                                = underlying.txId
   override def dAppAlias: Boolean                           = underlying.dAppAlias
-  override def height: Long                                 = replay("height")(underlying.height)
-  override def transactionById(id: Array[Byte]): Option[Tx] = replay("transactionById", id)(underlying.transactionById(id))
+  override def height: Long                                 = replay("height")
+  override def transactionById(id: Array[Byte]): Option[Tx] = replay("transactionById", id)
   override def transferTransactionById(id: Array[Byte]): Option[Tx.Transfer] =
-    replay("transferTransactionById", id)(underlying.transferTransactionById(id))
-  override def transactionHeightById(id: Array[Byte]): Option[Long]    = replay("transactionHeightById", id)(underlying.transactionHeightById(id))
-  override def assetInfoById(id: Array[Byte]): Option[ScriptAssetInfo] = replay("assetInfoById", id)(underlying.assetInfoById(id))
-  override def lastBlockOpt(): Option[BlockInfo]                       = replay("lastBlockOpt")(underlying.lastBlockOpt())
-  override def blockInfoByHeight(height: Int): Option[BlockInfo]       = replay("blockInfoByHeight", height)(underlying.blockInfoByHeight(height))
+    replay("transferTransactionById", id)
+  override def transactionHeightById(id: Array[Byte]): Option[Long]    = replay("transactionHeightById", id)
+  override def assetInfoById(id: Array[Byte]): Option[ScriptAssetInfo] = replay("assetInfoById", id)
+  override def lastBlockOpt(): Option[BlockInfo]                       = replay("lastBlockOpt")
+  override def blockInfoByHeight(height: Int): Option[BlockInfo]       = replay("blockInfoByHeight", height)
   override def data(addressOrAlias: Recipient, key: String, dataType: DataType): Option[Any] =
-    replay("data", addressOrAlias, key, dataType)(underlying.data(addressOrAlias, key, dataType))
-  override def hasData(addressOrAlias: Recipient): Boolean         = replay("hasData", addressOrAlias)(underlying.hasData(addressOrAlias))
-  override def resolveAlias(name: String): Either[String, Address] = replay("resolveAlias", name)(underlying.resolveAlias(name))
+    replay("data", addressOrAlias, key, dataType)
+  override def hasData(addressOrAlias: Recipient): Boolean         = replay("hasData", addressOrAlias)
+  override def resolveAlias(name: String): Either[String, Address] = replay("resolveAlias", name)
   override def accountBalanceOf(addressOrAlias: Recipient, assetId: Option[Array[Byte]]): Either[String, Long] =
-    replay("accountBalanceOf", addressOrAlias, assetId)(underlying.accountBalanceOf(addressOrAlias, assetId))
+    replay("accountBalanceOf", addressOrAlias, assetId)
   override def accountWavesBalanceOf(addressOrAlias: Recipient): Either[String, Environment.BalanceDetails] =
-    replay("accountWavesBalanceOf", addressOrAlias)(underlying.accountWavesBalanceOf(addressOrAlias))
+    replay("accountWavesBalanceOf", addressOrAlias)
   override def transferTransactionFromProto(b: Array[Byte]): Option[Tx.Transfer] =
-    replay("transferTransactionFromProto", b)(underlying.transferTransactionFromProto(b))
+    replay("transferTransactionFromProto", b)
   override def addressFromString(address: String): Either[String, Address] =
-    replay("addressFromString", address)(underlying.addressFromString(address))
+    replay("addressFromString", address)
   override def addressFromPublicKey(publicKey: ByteStr): Either[String, Address] =
-    replay("addressFromPublicKey", publicKey)(underlying.addressFromPublicKey(publicKey))
+    replay("addressFromPublicKey", publicKey)
   override def accountScript(addressOrAlias: Recipient): Option[Script] =
-    replay("accountScript", addressOrAlias)(underlying.accountScript(addressOrAlias))
+    replay("accountScript", addressOrAlias)
   override def calculateDelay(generator: ByteStr, balance: Long): Long =
-    replay("calculateDelay", generator, balance)(underlying.calculateDelay(generator, balance))
+    replay("calculateDelay", generator, balance)
   override def callScript(
       dApp: Address,
       func: String,
@@ -158,8 +155,6 @@ final class ReplayingEnvironment(underlying: Environment[Id], log: EnvironmentLo
       reentrant: Boolean
   ): Coeval[(Either[ValidationError, (EVALUATED, Log[Id])], Int)] = {
     val callArgs = Seq(dApp, func, args, payments.map { case (asset, amount) => (asset.map(ByteStr(_)), amount) }, availableComplexity, reentrant)
-    if (next >= log.calls.length && !strict) underlying.callScript(dApp, func, args, payments, availableComplexity, reentrant)
-    else
-      Coeval.fromTry(replay("callScript", callArgs*)(null: Try[(Either[ValidationError, (EVALUATED, Log[Id])], Int)]))
+    Coeval.fromTry(replay[Try[(Either[ValidationError, (EVALUATED, Log[Id])], Int)]]("callScript", callArgs*))
   }
 }
