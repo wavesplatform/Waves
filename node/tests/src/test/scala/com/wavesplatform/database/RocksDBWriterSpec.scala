@@ -38,7 +38,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       val sell = order(OrderType.SELL)
       def fill = TxHelpers.exchange(buy, sell, price = 1.waves)
       val current = Keys.filledVolumeAndFee(buy.id())
-      def archive(h: Int) = Keys.previousOrderFill(buy.id(), H(h), d.rdb.orderHistoryHandle)
+      def archive(h: Int) = Keys.previousOrderFill(buy.id(), H(h), d.rdb.orderFillHistoryHandle)
 
       d.appendBlock(fill, fill)
       d.appendBlock(fill)
@@ -81,7 +81,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
         beforeRollback.toMap shouldBe Map(issuer -> 60L, recipient -> 40L)
       }
       d.rdb.db.has(Keys.assetHolder(issue.asset, aid)) shouldBe false
-      d.rdb.db.has(Keys.assetBalanceAt(aid, issue.asset, H(3), d.rdb.assetHistoryHandle)) shouldBe false
+      d.rdb.db.has(Keys.assetBalanceAt(aid, issue.asset, H(3), d.rdb.assetBalanceHistoryHandle)) shouldBe false
       distribution(2) shouldBe Map(issuer -> 100L)
     }
 
@@ -385,16 +385,16 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
         (6 to 11).foreach(_ => d.appendBlock())
         d.rdb.db.get(Keys.lastCleanupHeight) shouldBe H(4)
         Explorer.checkDataHistory(d.rdb)(message => fail(message))
-        Explorer.checkAssetHistory(d.rdb)(message => fail(message))
+        Explorer.checkAssetBalanceHistory(d.rdb)(message => fail(message))
 
         d.rdb.db.readWrite { rw =>
           rw.delete(Keys.dataAt(getAddressId(d, bobAddress), dataKey, d.rdb.dataHistoryHandle)(H(4)))
-          rw.delete(Keys.assetBalanceAt(getAddressId(d, aliceAddress), issueTx.asset, H(4), d.rdb.assetHistoryHandle))
+          rw.delete(Keys.assetBalanceAt(getAddressId(d, aliceAddress), issueTx.asset, H(4), d.rdb.assetBalanceHistoryHandle))
         }
         val dataWarnings = Seq.newBuilder[String]
         val assetWarnings = Seq.newBuilder[String]
         Explorer.checkDataHistory(d.rdb)(dataWarnings += _)
-        Explorer.checkAssetHistory(d.rdb)(assetWarnings += _)
+        Explorer.checkAssetBalanceHistory(d.rdb)(assetWarnings += _)
         dataWarnings.result() should have size 1
         assetWarnings.result() should have size 1
       }
@@ -530,8 +530,8 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
     HistoricalKeyTags.foreach { keyTag =>
       withClue(s"$keyTag:") {
         val cf = keyTag match {
-          case KeyTag.AssetBalanceHistory => Some(d.rdb.assetHistoryHandle.handle)
-          case KeyTag.DataHistory         => Some(d.rdb.dataHistoryHandle.handle)
+          case KeyTag.AssetBalanceHistory => Some(d.rdb.assetBalanceHistoryHandle)
+          case KeyTag.DataHistory         => Some(d.rdb.dataHistoryHandle)
           case _                          => None
         }
         d.rdb.db.iterateOver(keyTag, cf) { e =>

@@ -12,7 +12,7 @@ import play.api.libs.json.{JsObject, Json}
 import java.nio.charset.StandardCharsets
 
 class UtilAppSpec extends FreeSpec with WithDomain {
-  private val withStateHashes = DomainPresets.RideV6.copy(dbSettings = DomainPresets.RideV6.dbSettings.copy(storeStateHashes = true))
+  private val withStateHashes = DomainPresets.RideV6
 
   private def json(result: Either[String, Array[Byte]]): JsObject = Json.parse(result.value).as[JsObject]
 
@@ -61,12 +61,6 @@ class UtilAppSpec extends FreeSpec with WithDomain {
       val result = json(UtilApp.Actions.doStateHash(d.rocksDBWriter, None))
 
       (result \ "height").as[Int] shouldBe d.rocksDBWriter.height
-    }
-
-    "fails when no state hash is stored at the height" in withDomain(DomainPresets.RideV6) { d =>
-      (1 to 3).foreach(_ => d.appendBlock())
-
-      UtilApp.Actions.doStateHash(d.rocksDBWriter, Some(Height(2))) shouldBe Left("No state hash at height 2")
     }
   }
 

@@ -151,7 +151,7 @@ object Exporter extends ScorexLogging {
     val blockMetaIterator: DataIterator[BlockMeta] =
       new DataIterator[BlockMeta](
         rdb.db,
-        rdb.byHeightHandle.handle,
+        rdb.byHeightHandle,
         KeyTag.BlockInfoAtHeight.prefixBytes,
         readBlockMeta,
         heightFirst = true
@@ -160,7 +160,7 @@ object Exporter extends ScorexLogging {
       val prefixBytes = KeyTag.NthTransactionInfoAtHeight.prefixBytes
       new DataIterator(
         rdb.db,
-        rdb.txHandle.handle,
+        rdb.txHandle,
         prefixBytes,
         TransactionData.parseFrom
       )
@@ -169,7 +169,7 @@ object Exporter extends ScorexLogging {
       val prefixBytes = KeyTag.NthTransactionStateSnapshotAtHeight.prefixBytes
       new DataIterator(
         rdb.db,
-        rdb.txSnapshotHandle.handle,
+        rdb.txSnapshotHandle,
         prefixBytes,
         identity
       )

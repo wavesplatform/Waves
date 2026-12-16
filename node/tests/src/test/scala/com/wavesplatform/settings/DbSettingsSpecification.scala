@@ -2,6 +2,7 @@ package com.wavesplatform.settings
 
 import com.typesafe.config.ConfigFactory
 import com.wavesplatform.db.TempRDB
+import com.wavesplatform.database.RDB
 import com.wavesplatform.test.FlatSpec
 import org.rocksdb.{Env, OptionsUtil}
 import pureconfig.ConfigSource
@@ -57,7 +58,6 @@ class DbSettingsSpecification extends FlatSpec {
       storeTransactionsByAddress = true,
       storeLeaseStatesByAddress = true,
       storeInvokeScriptResults = true,
-      storeStateHashes = false,
       maxCacheSize = 100000,
       maxRollbackDepth = 2000,
       cleanupInterval = Some(500),
@@ -73,7 +73,7 @@ class DbSettingsSpecification extends FlatSpec {
         allowMmapReads = false,
         parallelism = 2,
         maxOpenFiles = 100,
-        bottommostFileCompactionDelay = Map("tx" -> 86400L, "tx-snapshot" -> 86400L, "invoke-results" -> 86400L)
+        bottommostFileCompactionDelay = Map(RDB.TxCF -> 86400L, RDB.TxSnapshotCF -> 86400L, RDB.InvokeResultsCF -> 86400L)
       )
     )
 
@@ -81,9 +81,11 @@ class DbSettingsSpecification extends FlatSpec {
   }
 
   "RocksDB" should "apply bottommost compaction delays to the configured column families" in {
-    val config = loadConfig(ConfigFactory.parseString("""waves.db.rocksdb.bottommost-file-compaction-delay {
-                                                        |  tx = 4294967295
-                                                        |  tx-snapshot = 86400
+    val config = loadConfig(ConfigFactory.parseString(s"""waves.db.rocksdb.bottommost-file-compaction-delay {
+                                                        |  ${RDB.TxCF} = 4294967295
+                                                        |  ${RDB.TxSnapshotCF} = 86400
+                                                        |  ${RDB.AssetBalanceHistoryCF} = 120
+                                                        |  ${RDB.OrderFillHistoryCF} = 240
                                                         |}""".stripMargin))
     val settings = ConfigSource.fromConfig(config).at("waves.db").loadOrThrow[DBSettings]
 
@@ -94,11 +96,11 @@ class DbSettingsSpecification extends FlatSpec {
         .findAllMatchIn(options)
         .map(m => m.group(1) -> m.group(2).toLong)
         .toMap
-      delays("tx") shouldBe 4294967295L
-      delays("tx-snapshot") shouldBe 86400L
-      delays("invoke-results") shouldBe 86400L
-      delays("asset-history") shouldBe 0L
-      delays("order-history") shouldBe 0L
+      delays(RDB.TxCF) shouldBe 4294967295L
+      delays(RDB.TxSnapshotCF) shouldBe 86400L
+      delays(RDB.InvokeResultsCF) shouldBe 86400L
+      delays(RDB.AssetBalanceHistoryCF) shouldBe 120L
+      delays(RDB.OrderFillHistoryCF) shouldBe 240L
     }
   }
 }

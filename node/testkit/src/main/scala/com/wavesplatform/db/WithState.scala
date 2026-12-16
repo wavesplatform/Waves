@@ -55,19 +55,7 @@ trait WithState extends BeforeAndAfterAll with ClosesAfterRun with DBCacheSettin
 
   // In-place memtable updates can reuse a value hidden by a range tombstone in the next test.
   private def clearState(): Unit = rdb.db.readWrite { rw =>
-    Seq(
-      rdb.db.getDefaultColumnFamily,
-      rdb.txHandle.handle,
-      rdb.txMetaHandle.handle,
-      rdb.txSnapshotHandle.handle,
-      rdb.apiHandle.handle,
-      rdb.dataHistoryHandle.handle,
-      rdb.invokeResultsHandle.handle,
-      rdb.dataCurrentHandle.handle,
-      rdb.assetHistoryHandle.handle,
-      rdb.orderHistoryHandle.handle,
-      rdb.byHeightHandle.handle
-    ).foreach { cf =>
+    rdb.handles.foreach { cf =>
       rw.iterateOver(Array.emptyByteArray, Some(cf))(e => rw.delete(cf, e.getKey))
     }
   }
@@ -437,22 +425,7 @@ trait WithDomain extends WithState { suite: Suite =>
       )
 
       try {
-        val wrappedDb = wrapDB(rdb.db)
-        assert(wrappedDb.getNativeHandle == rdb.db.getNativeHandle, "wrap function should not create new database instance")
-        val wrappedRdb = new RDB(
-          wrappedDb,
-          rdb.txMetaHandle,
-          rdb.txHandle,
-          rdb.txSnapshotHandle,
-          rdb.apiHandle,
-          rdb.dataHistoryHandle,
-          rdb.invokeResultsHandle,
-          rdb.byHeightHandle,
-          rdb.dataCurrentHandle,
-          rdb.assetHistoryHandle,
-          rdb.orderHistoryHandle,
-          Seq.empty
-        )
+        val wrappedRdb = rdb.withWrappedDb(wrapDB(rdb.db))
         domain = Domain(wrappedRdb, bcu, blockchain, settings, time)
         val genesis = balances.map { case AddrWithBalance(address, amount) =>
           TxHelpers.genesis(address, amount)

@@ -261,6 +261,10 @@ The three history streams (order fills and both balances) account for 88.48 GiB,
 
 For the overnight trial, keep leveled compaction and the multiplier of 10. Merge four 128 MiB buffers with a maximum of six on default and data-current, and increase the base level target from 256 to 512 MiB on those two CFs. This trades native memory and potentially more WAL retention for fewer flushes and less overlap. Compare with two/four buffers and 256 MiB separately on matched slices. Further experiments include a 1 GiB base, a multiplier of 6, and universal compaction on isolated current order fills. Measure peak disk, RSS, point reads, stalls, deferred work, rollback and import time. Compare logical state across layouts and per-CF digests within one layout.
 
+### Storage version 5
+
+Version 5 renames `asset-history` to `asset-balance-history` and `order-history` to `order-fill-history`. Use the new names in `bottommost-file-compaction-delay`. RocksDB records family names in its manifest, so renaming directories alone cannot upgrade version 4. Rebuild the state in an empty directory or restore a version 5 archive.
+
 ### Storage version 4 and the overnight run
 
 Use an empty DB directory. Version 4 requires a rebuild. Before creating column families, `RDB.open` reads the storage version and height from the default family in read-only mode and rejects incompatible non-empty databases. Keep the original DB intact for comparison. The old run already had 203.4 GiB of live SSTs near shutdown, before allowing for WAL, temporary compaction output and the changed layout. Check available disk space before starting another copy.

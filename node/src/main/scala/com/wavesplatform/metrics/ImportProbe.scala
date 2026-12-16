@@ -3,6 +3,7 @@ package com.wavesplatform.metrics
 import com.jprofiler.api.probe.embedded.telemetry.{Telemetry, TelemetryFormat, TelemetryUnit}
 import com.jprofiler.api.probe.embedded.{Payload, PayloadProbe}
 import com.wavesplatform.database.{RDB, StateCache}
+import com.wavesplatform.database.RDB.CF
 import com.google.common.cache.CacheStats
 import org.rocksdb.{ColumnFamilyHandle, HistogramType, RocksDB, Statistics, TickerType}
 
@@ -23,9 +24,7 @@ object ImportProbe {
   private val HeightRange = 50_000
   // The agent polls every telemetry once per second, one after another; one sample serves them all.
   private val SampleNanos = 500_000_000L
-  private val CfCount     = 11
-  // The column families after these share their block caches (invoke-results with api, the others with default)
-  private val OwnCacheCfCount = 5
+  private val cacheOwners = Seq(CF.Default, CF.TxMeta, CF.Tx, CF.TxSnapshot, CF.Api)
 
   private enum Rate(val read: Statistics => Long) {
     case KeysWritten       extends Rate(_.getTickerCount(TickerType.NUMBER_KEYS_WRITTEN))
@@ -64,7 +63,6 @@ object ImportProbe {
     case Memtables         extends CfGauge(_.getLongProperty(_, "rocksdb.cur-size-all-mem-tables"))
   }
 
-  // In the order of RDB's column families: default, tx-meta, tx, tx-snapshot, api, data-history, invoke-results, by-height, data-current, asset-history, order-history.
   private final class Source(val db: RocksDB, val statistics: Option[Statistics], val cfs: IndexedSeq[ColumnFamilyHandle])
 
   // Written by the importer's thread only.
@@ -90,7 +88,7 @@ object ImportProbe {
   private var blockRate, txRate                                = 0.0
   private val lastRates                                        = new Array[Long](Rate.values.length)
   private val rates                                            = new Array[Double](Rate.values.length)
-  private val cfGauges                                         = Array.ofDim[Long](CfGauge.values.length, CfCount)
+  private val cfGauges                                         = Array.ofDim[Long](CfGauge.values.length, CF.values.length)
   private var compactions, flushes                             = 0L
 
   def appendBlock[A](height: Int, txCount: Int)(append: => A): A = {
@@ -119,23 +117,7 @@ object ImportProbe {
   def watch(rdb: RDB, caches: () => Seq[(StateCache, CacheStats)]): Unit = synchronized {
     cacheSource = caches
     lastCacheStats = caches().toMap
-    val s = Source(
-      rdb.db,
-      rdb.statistics,
-      IndexedSeq(
-        rdb.db.getDefaultColumnFamily,
-        rdb.txMetaHandle.handle,
-        rdb.txHandle.handle,
-        rdb.txSnapshotHandle.handle,
-        rdb.apiHandle.handle,
-        rdb.dataHistoryHandle.handle,
-        rdb.invokeResultsHandle.handle,
-        rdb.byHeightHandle.handle,
-        rdb.dataCurrentHandle.handle,
-        rdb.assetHistoryHandle.handle,
-        rdb.orderHistoryHandle.handle
-      )
-    )
+    val s = Source(rdb.db, rdb.statistics, rdb.handles)
     s.statistics.foreach(st => Rate.values.foreach(r => lastRates(r.ordinal) = r.read(st)))
     source = Some(s)
   }
@@ -197,8 +179,8 @@ object ImportProbe {
   }
   private def cacheHitRate(cache: StateCache): Int                       = { sample(); cacheRates.get(cache).fold(0)(r => int(r.hitRate)) }
   private def cacheRate(cache: StateCache, f: CacheRates => Double): Int = { sample(); cacheRates.get(cache).fold(0)(r => int(f(r))) }
-  private def cf(g: CfGauge, i: Int): Int                                = { sample(); int(cfGauges(g.ordinal)(i).toDouble) }
-  private def cfMb(g: CfGauge, i: Int): Int                              = { sample(); int(cfGauges(g.ordinal)(i) / 1e6) }
+  private def cf(g: CfGauge, family: CF): Int                            = { sample(); int(cfGauges(g.ordinal)(family.ordinal).toDouble) }
+  private def cfMb(g: CfGauge, family: CF): Int                          = { sample(); int(cfGauges(g.ordinal)(family.ordinal) / 1e6) }
   private def cfTotalMb(g: CfGauge): Int                                 = { sample(); int(cfGauges(g.ordinal).sum / 1e6) }
 
   @static @Telemetry("Import height") def importHeight(): Int                                                         = height
@@ -260,39 +242,41 @@ object ImportProbe {
   @static @Telemetry(value = Io, line = "compaction write", format = new TelemetryFormat(BYTES)) def compactWriteBytes(): Int =
     bytesRate(Rate.CompactWriteBytes)
 
-  private final val L0                                                               = "RocksDB L0 files"
-  @static @Telemetry(value = L0, line = "default") def l0Default(): Int              = cf(CfGauge.L0Files, 0)
-  @static @Telemetry(value = L0, line = "tx-meta") def l0TxMeta(): Int               = cf(CfGauge.L0Files, 1)
-  @static @Telemetry(value = L0, line = "tx") def l0Tx(): Int                        = cf(CfGauge.L0Files, 2)
-  @static @Telemetry(value = L0, line = "tx-snapshot") def l0TxSnapshot(): Int       = cf(CfGauge.L0Files, 3)
-  @static @Telemetry(value = L0, line = "api") def l0Api(): Int                      = cf(CfGauge.L0Files, 4)
-  @static @Telemetry(value = L0, line = "data-history") def l0DataHistory(): Int     = cf(CfGauge.L0Files, 5)
-  @static @Telemetry(value = L0, line = "invoke-results") def l0InvokeResults(): Int = cf(CfGauge.L0Files, 6)
-  @static @Telemetry(value = L0, line = "by-height") def l0ByHeight(): Int           = cf(CfGauge.L0Files, 7)
-  @static @Telemetry(value = L0, line = "data-current") def l0DataCurrent(): Int     = cf(CfGauge.L0Files, 8)
-  @static @Telemetry(value = L0, line = "asset-history") def l0AssetHistory(): Int   = cf(CfGauge.L0Files, 9)
-  @static @Telemetry(value = L0, line = "order-history") def l0OrderHistory(): Int   = cf(CfGauge.L0Files, 10)
+  private final val L0                                                                              = "RocksDB L0 files"
+  @static @Telemetry(value = L0, line = RDB.DefaultCF) def l0Default(): Int                         = cf(CfGauge.L0Files, CF.Default)
+  @static @Telemetry(value = L0, line = RDB.TxMetaCF) def l0TxMeta(): Int                           = cf(CfGauge.L0Files, CF.TxMeta)
+  @static @Telemetry(value = L0, line = RDB.TxCF) def l0Tx(): Int                                   = cf(CfGauge.L0Files, CF.Tx)
+  @static @Telemetry(value = L0, line = RDB.TxSnapshotCF) def l0TxSnapshot(): Int                   = cf(CfGauge.L0Files, CF.TxSnapshot)
+  @static @Telemetry(value = L0, line = RDB.ApiCF) def l0Api(): Int                                 = cf(CfGauge.L0Files, CF.Api)
+  @static @Telemetry(value = L0, line = RDB.DataHistoryCF) def l0DataHistory(): Int                 = cf(CfGauge.L0Files, CF.DataHistory)
+  @static @Telemetry(value = L0, line = RDB.InvokeResultsCF) def l0InvokeResults(): Int             = cf(CfGauge.L0Files, CF.InvokeResults)
+  @static @Telemetry(value = L0, line = RDB.ByHeightCF) def l0ByHeight(): Int                       = cf(CfGauge.L0Files, CF.ByHeight)
+  @static @Telemetry(value = L0, line = RDB.DataCurrentCF) def l0DataCurrent(): Int                 = cf(CfGauge.L0Files, CF.DataCurrent)
+  @static @Telemetry(value = L0, line = RDB.AssetBalanceHistoryCF) def l0AssetBalanceHistory(): Int = cf(CfGauge.L0Files, CF.AssetBalanceHistory)
+  @static @Telemetry(value = L0, line = RDB.OrderFillHistoryCF) def l0OrderFillHistory(): Int       = cf(CfGauge.L0Files, CF.OrderFillHistory)
 
   private final val Pending = "RocksDB pending compaction, MB"
-  @static @Telemetry(value = Pending, line = "default") def pendingDefault(): Int =
-    cfMb(CfGauge.PendingCompaction, 0)
-  @static @Telemetry(value = Pending, line = "tx-meta") def pendingTxMeta(): Int =
-    cfMb(CfGauge.PendingCompaction, 1)
-  @static @Telemetry(value = Pending, line = "tx") def pendingTx(): Int =
-    cfMb(CfGauge.PendingCompaction, 2)
-  @static @Telemetry(value = Pending, line = "tx-snapshot") def pendingTxSnapshot(): Int =
-    cfMb(CfGauge.PendingCompaction, 3)
-  @static @Telemetry(value = Pending, line = "api") def pendingApi(): Int =
-    cfMb(CfGauge.PendingCompaction, 4)
-  @static @Telemetry(value = Pending, line = "data-history") def pendingDataHistory(): Int =
-    cfMb(CfGauge.PendingCompaction, 5)
-  @static @Telemetry(value = Pending, line = "invoke-results") def pendingInvokeResults(): Int =
-    cfMb(CfGauge.PendingCompaction, 6)
-  @static @Telemetry(value = Pending, line = "by-height") def pendingByHeight(): Int =
-    cfMb(CfGauge.PendingCompaction, 7)
-  @static @Telemetry(value = Pending, line = "data-current") def pendingDataCurrent(): Int   = cfMb(CfGauge.PendingCompaction, 8)
-  @static @Telemetry(value = Pending, line = "asset-history") def pendingAssetHistory(): Int = cfMb(CfGauge.PendingCompaction, 9)
-  @static @Telemetry(value = Pending, line = "order-history") def pendingOrderHistory(): Int = cfMb(CfGauge.PendingCompaction, 10)
+  @static @Telemetry(value = Pending, line = RDB.DefaultCF) def pendingDefault(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.Default)
+  @static @Telemetry(value = Pending, line = RDB.TxMetaCF) def pendingTxMeta(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.TxMeta)
+  @static @Telemetry(value = Pending, line = RDB.TxCF) def pendingTx(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.Tx)
+  @static @Telemetry(value = Pending, line = RDB.TxSnapshotCF) def pendingTxSnapshot(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.TxSnapshot)
+  @static @Telemetry(value = Pending, line = RDB.ApiCF) def pendingApi(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.Api)
+  @static @Telemetry(value = Pending, line = RDB.DataHistoryCF) def pendingDataHistory(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.DataHistory)
+  @static @Telemetry(value = Pending, line = RDB.InvokeResultsCF) def pendingInvokeResults(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.InvokeResults)
+  @static @Telemetry(value = Pending, line = RDB.ByHeightCF) def pendingByHeight(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.ByHeight)
+  @static @Telemetry(value = Pending, line = RDB.DataCurrentCF) def pendingDataCurrent(): Int = cfMb(CfGauge.PendingCompaction, CF.DataCurrent)
+  @static @Telemetry(value = Pending, line = RDB.AssetBalanceHistoryCF) def pendingAssetBalanceHistory(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.AssetBalanceHistory)
+  @static @Telemetry(value = Pending, line = RDB.OrderFillHistoryCF) def pendingOrderFillHistory(): Int =
+    cfMb(CfGauge.PendingCompaction, CF.OrderFillHistory)
 
   private final val Jobs                                                               = "RocksDB background jobs"
   @static @Telemetry(value = Jobs, line = "compactions") def runningCompactions(): Int = { sample(); compactions.toInt }
@@ -300,7 +284,7 @@ object ImportProbe {
 
   private final val Memory = "RocksDB memory, MB"
   @static @Telemetry(value = Memory, line = "block caches") def blockCacheUsage(): Int = {
-    sample(); int(cfGauges(CfGauge.BlockCacheUsage.ordinal).take(OwnCacheCfCount).sum / 1e6)
+    sample(); int(cacheOwners.map(cf => cfGauges(CfGauge.BlockCacheUsage.ordinal)(cf.ordinal)).sum / 1e6)
   }
   @static @Telemetry(value = Memory, line = "memtables") def memtables(): Int = cfTotalMb(CfGauge.Memtables)
 

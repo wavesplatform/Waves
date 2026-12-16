@@ -5,6 +5,7 @@ import com.google.common.collect.AbstractIterator
 import com.wavesplatform.account.Address
 import com.wavesplatform.api.common.AddressTransactions.TxByAddressIterator.BatchSize
 import com.wavesplatform.common.state.ByteStr
+import com.wavesplatform.database.RDB.CF
 import com.wavesplatform.database.protobuf.EthereumTransactionMeta
 import com.wavesplatform.database.{AddressId, DBExt, DBResource, Key, Keys, RDB, readTransactionHNSeqAndType}
 import com.wavesplatform.state.{Height, InvokeScriptResult, StateSnapshot, TransactionId, TxMeta, TxNum}
@@ -36,8 +37,8 @@ object AddressTransactions {
 
   private def loadInvokeScriptResult(
       resource: DBResource,
-      txMetaHandle: RDB.TxMetaHandle,
-      invokeResultsHandle: RDB.InvokeResultsHandle,
+      txMetaHandle: CF.TxMeta.Handle,
+      invokeResultsHandle: CF.InvokeResults.Handle,
       txId: ByteStr
   ): Option[InvokeScriptResult] =
     for {
@@ -47,16 +48,16 @@ object AddressTransactions {
 
   def loadInvokeScriptResult(
       db: RocksDB,
-      txMetaHandle: RDB.TxMetaHandle,
-      invokeResultsHandle: RDB.InvokeResultsHandle,
+      txMetaHandle: CF.TxMeta.Handle,
+      invokeResultsHandle: CF.InvokeResults.Handle,
       txId: ByteStr
   ): Option[InvokeScriptResult] =
     db.withResource(r => loadInvokeScriptResult(r, txMetaHandle, invokeResultsHandle, txId))
 
-  def loadInvokeScriptResult(db: RocksDB, invokeResultsHandle: RDB.InvokeResultsHandle, height: Height, txNum: TxNum): Option[InvokeScriptResult] =
+  def loadInvokeScriptResult(db: RocksDB, invokeResultsHandle: CF.InvokeResults.Handle, height: Height, txNum: TxNum): Option[InvokeScriptResult] =
     db.get(Keys.invokeScriptResult(height, txNum, invokeResultsHandle))
 
-  def loadEthereumMetadata(db: RocksDB, txMetaHandle: RDB.TxMetaHandle, apiHandle: RDB.ApiHandle, txId: ByteStr): Option[EthereumTransactionMeta] =
+  def loadEthereumMetadata(db: RocksDB, txMetaHandle: CF.TxMeta.Handle, apiHandle: CF.Api.Handle, txId: ByteStr): Option[EthereumTransactionMeta] =
     db.withResource { resource =>
       for {
         tm <- resource.get(Keys.transactionMetaById(TransactionId(txId), txMetaHandle))
@@ -64,7 +65,7 @@ object AddressTransactions {
       } yield m
     }
 
-  def loadEthereumMetadata(db: RocksDB, apiHandle: RDB.ApiHandle, height: Height, txNum: TxNum): Option[EthereumTransactionMeta] =
+  def loadEthereumMetadata(db: RocksDB, apiHandle: CF.Api.Handle, height: Height, txNum: TxNum): Option[EthereumTransactionMeta] =
     db.get(Keys.ethereumTransactionMeta(height, txNum, apiHandle))
 
   def allAddressTransactions(
@@ -98,7 +99,7 @@ object AddressTransactions {
       types: Set[Transaction.Type],
       fromId: Option[ByteStr]
   ): Observable[(TxMeta, Transaction, TxNum)] =
-    rdb.db.resourceObservable(rdb.apiHandle.handle).flatMap { dbResource =>
+    rdb.db.resourceObservable(rdb.apiHandle).flatMap { dbResource =>
       dbResource
         .get(Keys.addressId(subject))
         .fold(Observable.empty[(TxMeta, Transaction, TxNum)]) { addressId =>
@@ -136,8 +137,8 @@ object AddressTransactions {
 
   private class TxByAddressIterator(
       db: DBResource,
-      txHandle: RDB.TxHandle,
-      apiHandle: RDB.ApiHandle,
+      txHandle: CF.Tx.Handle,
+      apiHandle: CF.Api.Handle,
       addressId: AddressId,
       maxHeight: Height,
       maxTxNum: TxNum,

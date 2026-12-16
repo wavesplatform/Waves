@@ -1,7 +1,7 @@
 package com.wavesplatform.database
 
 import com.typesafe.scalalogging.StrictLogging
-import com.wavesplatform.database.RDB.*
+import com.wavesplatform.database.RDB.{CF, *}
 import com.wavesplatform.settings.{DBSettings, SizeInBytes}
 import com.wavesplatform.state.Height
 import com.wavesplatform.utils.*
@@ -13,20 +13,29 @@ import java.util
 import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Using}
 
-final class RDB(
+final class RDB private (
     val db: RocksDB,
-    val txMetaHandle: TxMetaHandle,
-    val txHandle: TxHandle,
-    val txSnapshotHandle: TxSnapshotHandle,
-    val apiHandle: ApiHandle,
-    val dataHistoryHandle: DataHistoryHandle,
-    val invokeResultsHandle: InvokeResultsHandle,
-    val byHeightHandle: ByHeightHandle,
-    val dataCurrentHandle: DataCurrentHandle,
-    val assetHistoryHandle: AssetHistoryHandle,
-    val orderHistoryHandle: OrderHistoryHandle,
+    private[wavesplatform] val handles: IndexedSeq[ColumnFamilyHandle],
     acquiredResources: Seq[RocksObject]
 ) extends AutoCloseable {
+  private[wavesplatform] def withWrappedDb(wrapped: RocksDB): RDB = {
+    require(wrapped.getNativeHandle == db.getNativeHandle, "The wrapper must use the same RocksDB instance")
+    new RDB(wrapped, handles, Seq.empty)
+  }
+
+  def handle(cf: CF): cf.Handle = cf.handle(handles)
+
+  val txMetaHandle: CF.TxMeta.Handle                           = handle(CF.TxMeta)
+  val txHandle: CF.Tx.Handle                                   = handle(CF.Tx)
+  val txSnapshotHandle: CF.TxSnapshot.Handle                   = handle(CF.TxSnapshot)
+  val apiHandle: CF.Api.Handle                                 = handle(CF.Api)
+  val dataHistoryHandle: CF.DataHistory.Handle                 = handle(CF.DataHistory)
+  val invokeResultsHandle: CF.InvokeResults.Handle             = handle(CF.InvokeResults)
+  val byHeightHandle: CF.ByHeight.Handle                       = handle(CF.ByHeight)
+  val dataCurrentHandle: CF.DataCurrent.Handle                 = handle(CF.DataCurrent)
+  val assetBalanceHistoryHandle: CF.AssetBalanceHistory.Handle = handle(CF.AssetBalanceHistory)
+  val orderFillHistoryHandle: CF.OrderFillHistory.Handle       = handle(CF.OrderFillHistory)
+
   def statistics: Option[Statistics] = acquiredResources.collectFirst { case s: Statistics => s }
 
   override def close(): Unit = {
@@ -36,34 +45,43 @@ final class RDB(
 }
 
 object RDB extends StrictLogging {
-  final class TxMetaHandle private[RDB] (val handle: ColumnFamilyHandle)
-  final class TxHandle private[RDB] (val handle: ColumnFamilyHandle)
-  final class TxSnapshotHandle private[RDB] (val handle: ColumnFamilyHandle)
-  final class ApiHandle private[RDB] (val handle: ColumnFamilyHandle)
-  final class DataHistoryHandle private[RDB] (val handle: ColumnFamilyHandle)
-  final class InvokeResultsHandle private[RDB] (val handle: ColumnFamilyHandle)
-  final class ByHeightHandle private[RDB] (val handle: ColumnFamilyHandle)
+  private[database] val StorageVersion = 5
 
-  final class DataCurrentHandle private[RDB] (val handle: ColumnFamilyHandle)
-  final class AssetHistoryHandle private[RDB] (val handle: ColumnFamilyHandle)
-  final class OrderHistoryHandle private[RDB] (val handle: ColumnFamilyHandle)
+  // JProfiler telemetry annotations require compile-time constants.
+  final val DefaultCF             = "default"
+  final val TxMetaCF              = "tx-meta"
+  final val TxCF                  = "tx"
+  final val TxSnapshotCF          = "tx-snapshot"
+  final val ApiCF                 = "api"
+  final val DataHistoryCF         = "data-history"
+  final val InvokeResultsCF       = "invoke-results"
+  final val ByHeightCF            = "by-height"
+  final val DataCurrentCF         = "data-current"
+  final val AssetBalanceHistoryCF = "asset-balance-history"
+  final val OrderFillHistoryCF    = "order-fill-history"
 
-  private[database] val StorageVersion = 4
+  enum CF(val name: String, val canTruncate: Boolean = false) {
+    case Default             extends CF(DefaultCF)
+    case TxMeta              extends CF(TxMetaCF)
+    case Tx                  extends CF(TxCF)
+    case TxSnapshot          extends CF(TxSnapshotCF, canTruncate = true)
+    case Api                 extends CF(ApiCF, canTruncate = true)
+    case DataHistory         extends CF(DataHistoryCF)
+    case InvokeResults       extends CF(InvokeResultsCF, canTruncate = true)
+    case ByHeight            extends CF(ByHeightCF)
+    case DataCurrent         extends CF(DataCurrentCF)
+    case AssetBalanceHistory extends CF(AssetBalanceHistoryCF)
+    case OrderFillHistory    extends CF(OrderFillHistoryCF)
 
-  val DataCurrentCF   = "data-current"
-  val AssetHistoryCF  = "asset-history"
-  val OrderHistoryCF  = "order-history"
-  val TxMetaCF        = "tx-meta"
-  val TxCF            = "tx"
-  val TxSnapshotCF    = "tx-snapshot"
-  val ApiCF           = "api"
-  val DataHistoryCF   = "data-history"
-  val InvokeResultsCF = "invoke-results"
-  // Keys written once per height, laid out height first (see Key.heightFirst) so that every flush appends past the existing data
-  val ByHeightCF = "by-height"
+    opaque type Handle <: ColumnFamilyHandle = ColumnFamilyHandle
 
-  /** Column families that only contain data derived from the blockchain and can be truncated without losing the state */
-  val NonEssentialColumnFamilies: Seq[String] = Seq(TxSnapshotCF, ApiCF, InvokeResultsCF)
+    private[RDB] def handle(handles: IndexedSeq[ColumnFamilyHandle]): Handle = handles(ordinal)
+
+    def paths(root: Path): util.List[DbPath] = util.List.of(new DbPath(root.toAbsolutePath.resolve(name), 0L))
+  }
+
+  private val truncatable                     = CF.values.filter(_.canTruncate)
+  val NonEssentialColumnFamilies: Seq[String] = truncatable.map(_.name).toSeq
 
   case class OptionsWithResources[A](options: A, resources: Seq[RocksObject])
 
@@ -75,19 +93,7 @@ object RDB extends StrictLogging {
 
   private def open(settings: DBSettings, standaloneImport: Boolean): RDB = {
     val compactionDelays = settings.rocksdb.bottommostFileCompactionDelay
-    val unknownFamilies = compactionDelays.keySet -- Set(
-      "default",
-      OrderHistoryCF,
-      AssetHistoryCF,
-      DataCurrentCF,
-      TxMetaCF,
-      TxCF,
-      TxSnapshotCF,
-      ApiCF,
-      DataHistoryCF,
-      InvokeResultsCF,
-      ByHeightCF
-    )
+    val unknownFamilies  = compactionDelays.keySet -- CF.values.iterator.map(_.name)
     require(unknownFamilies.isEmpty, s"Unknown column families in bottommost-file-compaction-delay: ${unknownFamilies.toSeq.sorted.mkString(", ")}")
 
     val file = new File(settings.directory)
@@ -106,116 +112,51 @@ object RDB extends StrictLogging {
     val txMetaCache     = newCache(settings.rocksdb.txMetaCacheSize)
     val txCache         = newCache(settings.rocksdb.txCacheSize)
     val txSnapshotCache = newCache(settings.rocksdb.txSnapshotCacheSize)
-    def cfOptions(name: String, bitsPerKey: Double, blockSize: Long, cache: Cache, tagFirst: Boolean = true) =
-      newColumnFamilyOptions(bitsPerKey, blockSize, cache, settings.rocksdb.writeBufferSize, compactionDelays.getOrElse(name, 0L), tagFirst)
 
-    def mutableCfOptions(name: String) = {
-      val cf = cfOptions(name, 12.0, 16 << 10, mainCache)
-      if (standaloneImport) cf.options.setMinWriteBufferNumberToMerge(4).setMaxWriteBufferNumber(6).setMaxBytesForLevelBase(512L << 20)
-      else if (name == "default") cf.options.setMinWriteBufferNumberToMerge(2).setMaxWriteBufferNumber(4)
-      cf
+    def optionsFor(cf: CF): OptionsWithResources[ColumnFamilyOptions] = {
+      def options(bitsPerKey: Double, blockSize: Long, cache: Cache) =
+        newColumnFamilyOptions(
+          bitsPerKey,
+          blockSize,
+          cache,
+          settings.rocksdb.writeBufferSize,
+          compactionDelays.getOrElse(cf.name, 0L),
+          tagFirst = cf != CF.ByHeight
+        )
+
+      cf match {
+        case CF.Default | CF.DataCurrent =>
+          val result = options(12.0, 16 << 10, mainCache)
+          // WAVES history uses seekForPrev, which requires pinnable memtable values.
+          result.options.setInplaceUpdateSupport(standaloneImport && cf == CF.DataCurrent)
+          if (standaloneImport) result.options.setMinWriteBufferNumberToMerge(4).setMaxWriteBufferNumber(6).setMaxBytesForLevelBase(512L << 20)
+          else if (cf == CF.Default) result.options.setMinWriteBufferNumberToMerge(2).setMaxWriteBufferNumber(4)
+          result
+        case CF.TxMeta =>
+          val result = options(10.0, 2 << 10, txMetaCache)
+          result.options.optimizeForPointLookup(32).setDisableAutoCompactions(true)
+          result
+        case CF.Tx         => options(10.0, 2 << 10, txCache)
+        case CF.TxSnapshot => options(10.0, 2 << 10, txSnapshotCache)
+        case CF.Api =>
+          val result = options(10.0, 2 << 10, apiCache)
+          // Reverse address scans require pinnable memtable values.
+          result.options.setInplaceUpdateSupport(false)
+          result
+        case CF.InvokeResults => options(10.0, 2 << 10, apiCache)
+        // Height precedes the tag so each flush appends past the existing data.
+        case CF.ByHeight                                                   => options(10.0, 4 << 10, mainCache)
+        case CF.DataHistory | CF.AssetBalanceHistory | CF.OrderFillHistory => options(12.0, 16 << 10, mainCache)
+      }
     }
-    val defaultCfOptions       = mutableCfOptions("default")
-    val txMetaCfOptions        = cfOptions(TxMetaCF, 10.0, 2 << 10, txMetaCache)
-    val txCfOptions            = cfOptions(TxCF, 10.0, 2 << 10, txCache)
-    val txSnapshotCfOptions    = cfOptions(TxSnapshotCF, 10.0, 2 << 10, txSnapshotCache)
-    val apiCfOptions           = cfOptions(ApiCF, 10.0, 2 << 10, apiCache)
-    val dataHistoryCfOptions   = cfOptions(DataHistoryCF, 12.0, 16 << 10, mainCache)
-    val invokeResultsCfOptions = cfOptions(InvokeResultsCF, 10.0, 2 << 10, apiCache)
-    val byHeightCfOptions      = cfOptions(ByHeightCF, 10.0, 4 << 10, mainCache, tagFirst = false)
-    val dataCurrentCfOptions   = mutableCfOptions(DataCurrentCF)
-    val assetHistoryCfOptions  = cfOptions(AssetHistoryCF, 12.0, 16 << 10, mainCache)
-    val orderHistoryCfOptions  = cfOptions(OrderHistoryCF, 12.0, 16 << 10, mainCache)
-    val db = RocksDB.open(
-      dbOptions.options,
-      settings.directory,
-      Seq(
-        new ColumnFamilyDescriptor(
-          RocksDB.DEFAULT_COLUMN_FAMILY,
-          defaultCfOptions.options
-            // WAVES history uses seekForPrev, which requires pinnable memtable values.
-            .setInplaceUpdateSupport(false)
-            .setCfPaths(defaultPaths(dbDir.toPath))
-        ),
-        new ColumnFamilyDescriptor(
-          TxMetaCF.utf8Bytes,
-          txMetaCfOptions.options
-            .optimizeForPointLookup(32) // Iterators might not work with this option; TODO: bind to tx-meta-cache-size
-            .setDisableAutoCompactions(true)
-            .setCfPaths(Seq(new DbPath(new File(dbDir, TxMetaCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          TxCF.utf8Bytes,
-          txCfOptions.options
-            .setCfPaths(Seq(new DbPath(new File(dbDir, TxCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          TxSnapshotCF.utf8Bytes,
-          txSnapshotCfOptions.options
-            .setCfPaths(Seq(new DbPath(new File(dbDir, TxSnapshotCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          ApiCF.utf8Bytes,
-          apiCfOptions.options
-            // Reverse address scans require pinnable memtable values.
-            .setInplaceUpdateSupport(false)
-            .setCfPaths(Seq(new DbPath(new File(dbDir, ApiCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          DataHistoryCF.utf8Bytes,
-          dataHistoryCfOptions.options
-            .setCfPaths(Seq(new DbPath(new File(dbDir, DataHistoryCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          InvokeResultsCF.utf8Bytes,
-          invokeResultsCfOptions.options
-            .setCfPaths(Seq(new DbPath(new File(dbDir, InvokeResultsCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          ByHeightCF.utf8Bytes,
-          byHeightCfOptions.options
-            .setCfPaths(Seq(new DbPath(new File(dbDir, ByHeightCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          DataCurrentCF.utf8Bytes,
-          dataCurrentCfOptions.options
-            .setInplaceUpdateSupport(standaloneImport)
-            .setCfPaths(Seq(new DbPath(new File(dbDir, DataCurrentCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          AssetHistoryCF.utf8Bytes,
-          assetHistoryCfOptions.options.setCfPaths(Seq(new DbPath(new File(dbDir, AssetHistoryCF).toPath, 0L)).asJava)
-        ),
-        new ColumnFamilyDescriptor(
-          OrderHistoryCF.utf8Bytes,
-          orderHistoryCfOptions.options.setCfPaths(Seq(new DbPath(new File(dbDir, OrderHistoryCF).toPath, 0L)).asJava)
-        )
-      ).asJava,
-      handles
-    )
 
-    new RDB(
-      db,
-      new TxMetaHandle(handles.get(1)),
-      new TxHandle(handles.get(2)),
-      new TxSnapshotHandle(handles.get(3)),
-      new ApiHandle(handles.get(4)),
-      new DataHistoryHandle(handles.get(5)),
-      new InvokeResultsHandle(handles.get(6)),
-      new ByHeightHandle(handles.get(7)),
-      new DataCurrentHandle(handles.get(8)),
-      new AssetHistoryHandle(handles.get(9)),
-      new OrderHistoryHandle(handles.get(10)),
-      dbOptions.resources ++ defaultCfOptions.resources ++ txMetaCfOptions.resources ++ txCfOptions.resources ++
-        txSnapshotCfOptions.resources ++ apiCfOptions.resources ++ dataHistoryCfOptions.resources ++ invokeResultsCfOptions.resources ++
-        byHeightCfOptions.resources ++ dataCurrentCfOptions.resources ++ assetHistoryCfOptions.resources ++ orderHistoryCfOptions.resources ++ Seq(
-          mainCache,
-          apiCache,
-          txMetaCache,
-          txCache,
-          txSnapshotCache
-        )
-    )
+    val families = CF.values.toIndexedSeq.map(cf => cf -> optionsFor(cf))
+    val descriptors = families.map { (cf, opts) =>
+      new ColumnFamilyDescriptor(cf.name.utf8Bytes, opts.options.setCfPaths(cf.paths(dbDir.toPath)))
+    }
+    val db     = RocksDB.open(dbOptions.options, settings.directory, descriptors.asJava, handles)
+    val caches = Seq(mainCache, apiCache, txMetaCache, txCache, txSnapshotCache)
+    new RDB(db, handles.asScala.toIndexedSeq, dbOptions.resources ++ families.flatMap(_._2.resources) ++ caches)
   }
 
   private[wavesplatform] def initializeVersion(db: RocksDB): Unit = db.readWrite { rw =>
@@ -230,15 +171,12 @@ object RDB extends StrictLogging {
   private[database] def incompatibleVersion(path: Path): Option[Int] =
     if (!Files.exists(path.resolve("CURRENT"))) None
     else
-      Using.resource(new Options().setCfPaths(defaultPaths(path)).setMaxOpenFiles(32)) { options =>
+      Using.resource(new Options().setCfPaths(CF.Default.paths(path)).setMaxOpenFiles(32)) { options =>
         Using.resource(RocksDB.openReadOnly(options, path.toString)) { db =>
           val version = db.get(Keys.version)
           Option.when(version != StorageVersion && db.get(Keys.height) != Height(0))(version)
         }
       }
-
-  private def defaultPaths(path: Path): util.List[DbPath] =
-    util.List.of(new DbPath(path.toAbsolutePath.resolve("default"), 0L))
 
   private def rejectVersion(version: Int): Unit = {
     logger.error(
@@ -251,16 +189,12 @@ object RDB extends StrictLogging {
     * with `createMissingColumnFamilies`.
     */
   def truncateColumnFamily(settings: DBSettings, cfName: String): Unit = {
-    val handleOf: RDB => ColumnFamilyHandle = cfName match {
-      case TxSnapshotCF    => _.txSnapshotHandle.handle
-      case ApiCF           => _.apiHandle.handle
-      case InvokeResultsCF => _.invokeResultsHandle.handle
-      case _               => throw new IllegalArgumentException(s"$cfName is not one of ${NonEssentialColumnFamilies.mkString(", ")}")
+    val cf = truncatable.find(_.name == cfName).getOrElse {
+      throw new IllegalArgumentException(s"$cfName is not one of ${NonEssentialColumnFamilies.mkString(", ")}")
     }
-
     Using.resource(openExisting(settings)) { rdb =>
       logger.info(s"Truncating $cfName")
-      rdb.db.dropColumnFamily(handleOf(rdb))
+      rdb.db.dropColumnFamily(rdb.handle(cf))
     }
   }
 
@@ -270,7 +204,7 @@ object RDB extends StrictLogging {
   def compactTxMeta(settings: DBSettings): Unit =
     Using.resources(openExisting(settings), new CompactRangeOptions().setMaxSubcompactions(Runtime.getRuntime.availableProcessors())) {
       (rdb, options) =>
-        val handle = rdb.txMetaHandle.handle
+        val handle = rdb.txMetaHandle
         // defs, not vals: re-read after compaction
         def l0Files  = rdb.db.getProperty(handle, "rocksdb.num-files-at-level0")
         def sstBytes = rdb.db.getProperty(handle, "rocksdb.total-sst-files-size")

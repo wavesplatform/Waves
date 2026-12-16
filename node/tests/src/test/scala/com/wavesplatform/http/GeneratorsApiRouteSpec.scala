@@ -320,7 +320,7 @@ class GeneratorsApiRouteSpec extends RouteSpec("/generators") with WithDomain {
     }
 
     "keeps balances after dropped blocks are re-applied" in withDomain(
-      defaultSettings.copy(dbSettings = defaultSettings.dbSettings.copy(storeStateHashes = true)),
+      defaultSettings,
       balances = defaultInitBalances
     ) { d =>
       d.appendBlock()

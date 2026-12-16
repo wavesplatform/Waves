@@ -124,7 +124,7 @@ class TransactionsByAddressSpec extends FreeSpec with BlockGen with WithDomain {
         d.appendBlock(first, middle)
         d.appendBlock(gap)
         // Seek back from a memtable into sparse history in an SST.
-        Using.resource(new FlushOptions().setWaitForFlush(true))(d.rdb.db.flush(_, d.rdb.apiHandle.handle))
+        Using.resource(new FlushOptions().setWaitForFlush(true))(d.rdb.db.flush(_, d.rdb.apiHandle))
         d.appendBlock(last)
         d.appendBlock()
 

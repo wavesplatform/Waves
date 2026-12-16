@@ -94,7 +94,7 @@ object CommonAccountsApi {
     }
 
     override def nftList(address: Address, after: Option[IssuedAsset]): Observable[Seq[(IssuedAsset, AssetDescription)]] = {
-      rdb.db.resourceObservable(rdb.apiHandle.handle).flatMap { resource =>
+      rdb.db.resourceObservable(rdb.apiHandle).flatMap { resource =>
         Observable
           .fromIterator(Task(nftIterator(resource, address, compositeBlockchain().snapshot, after, blockchain.assetDescription)))
       }
@@ -111,7 +111,7 @@ object CommonAccountsApi {
         .get(address)
         .fold(Array.empty[DataEntry[?]])(_.filter { case (k, _) => pattern.forall(_.matcher(k).matches()) }.values.toArray.sortBy(_.key))
 
-      rdb.db.resourceObservable(rdb.dataCurrentHandle.handle).flatMap { dbResource =>
+      rdb.db.resourceObservable(rdb.dataCurrentHandle).flatMap { dbResource =>
         dbResource
           .get(Keys.addressId(address))
           .fold(Observable.fromIterable(entriesFromDiff)) { addressId =>

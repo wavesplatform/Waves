@@ -11,7 +11,7 @@ import scala.util.Using
 trait BalanceReader {
   def get[V](key: Key[V]): V
 
-  def assetBalanceAtHeight(aid: AddressId, asset: IssuedAsset, height: Int, history: RDB.AssetHistoryHandle): Option[(Int, Long)] =
+  def assetBalanceAtHeight(aid: AddressId, asset: IssuedAsset, height: Int, history: RDB.CF.AssetBalanceHistory.Handle): Option[(Int, Long)] =
     CurrentBalance.atHeight(get(Keys.assetBalance(aid, asset)), height, h => get(Keys.assetBalanceAt(aid, asset, h, history)))
 }
 

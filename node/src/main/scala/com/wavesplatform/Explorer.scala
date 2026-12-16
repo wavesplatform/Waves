@@ -48,13 +48,13 @@ object Explorer extends ScorexLogging {
     val lastCleanup  = rdb.db.get(Keys.lastCleanupHeight)
     val prefixLength = KeyTag.DataHistory.prefixBytes.length
     var nodeCount    = 0L
-    rdb.db.iterateOver(KeyTag.DataHistory.prefixBytes, Some(rdb.dataHistoryHandle.handle)) { e =>
+    rdb.db.iterateOver(KeyTag.DataHistory.prefixBytes, Some(rdb.dataHistoryHandle)) { e =>
       val heightFromKey = Height(Ints.fromByteArray(e.getKey.slice(prefixLength, prefixLength + Ints.BYTES)))
       val rest          = e.getKey.drop(prefixLength + Ints.BYTES)
       val prevHeight    = Height(Ints.fromByteArray(e.getValue.take(Ints.BYTES)))
       if (
         heightFromKey > lastCleanup && prevHeight > Height(0) && rdb.db.get(
-          rdb.dataHistoryHandle.handle,
+          rdb.dataHistoryHandle,
           KeyTag.DataHistory.prefixBytes ++ prevHeight.toByteArray ++ rest
         ) == null
       ) {
@@ -67,7 +67,7 @@ object Explorer extends ScorexLogging {
     nodeCount
   }
 
-  private[wavesplatform] def checkAssetHistory(rdb: RDB)(warn: String => Unit): Long = {
+  private[wavesplatform] def checkAssetBalanceHistory(rdb: RDB)(warn: String => Unit): Long = {
     val lastCleanup = rdb.db.get(Keys.lastCleanupHeight)
     var count       = 0L
     rdb.db.iterateOver(KeyTag.AssetHolder) { e =>
@@ -75,7 +75,7 @@ object Explorer extends ScorexLogging {
       val asset = IssuedAsset(ByteStr(e.getKey.drop(Shorts.BYTES).dropRight(Longs.BYTES)))
       var h     = rdb.db.get(Keys.assetBalance(aid, asset)).height
       while (h > Height(0)) {
-        val key  = Keys.assetBalanceAt(aid, asset, h, rdb.assetHistoryHandle)
+        val key  = Keys.assetBalanceAt(aid, asset, h, rdb.assetBalanceHistoryHandle)
         val node = rdb.db.get(key)
         if ((node eq BalanceNode.Empty) || node.prevHeight >= h) {
           warn(s"Missing or invalid asset history for $asset/$aid at $h")
@@ -204,7 +204,7 @@ object Explorer extends ScorexLogging {
               val next = (current.height, current.volume, current.fee) :: acc
               if (current.prevHeight == Height(0)) next.reverse
               else {
-                val prev = rdb.db.get(Keys.previousOrderFill(orderId, current.height, rdb.orderHistoryHandle)).get
+                val prev = rdb.db.get(Keys.previousOrderFill(orderId, current.height, rdb.orderFillHistoryHandle)).get
                 loop(CurrentVolumeAndFee(prev.volume, prev.fee, current.prevHeight, prev.prevHeight), next)
               }
             }
@@ -264,7 +264,7 @@ object Explorer extends ScorexLogging {
           val addressId = ai.parse(rdb.db.get(ai.keyBytes)).get
           log.info(s"Address ID = $addressId")
 
-          loadBalanceHistory(Keys.assetBalance(addressId, asset), Keys.assetBalanceAt(addressId, asset, _, rdb.assetHistoryHandle)).foreach {
+          loadBalanceHistory(Keys.assetBalance(addressId, asset), Keys.assetBalanceAt(addressId, asset, _, rdb.assetBalanceHistoryHandle)).foreach {
             case (h, balance) =>
               log.info(s"h = $h: balance = $balance")
           }
@@ -273,31 +273,20 @@ object Explorer extends ScorexLogging {
           log.info("Collecting DB stats")
 
           val result = new util.LinkedHashMap[(String, Short), Stats]
-          Seq(
-            "default"           -> rdb.db.getDefaultColumnFamily,
-            "tx"                -> rdb.txHandle.handle,
-            "tx-snap"           -> rdb.txSnapshotHandle.handle,
-            "tx-meta"           -> rdb.txMetaHandle.handle,
-            "api"               -> rdb.apiHandle.handle,
-            RDB.DataHistoryCF   -> rdb.dataHistoryHandle.handle,
-            RDB.InvokeResultsCF -> rdb.invokeResultsHandle.handle,
-            RDB.DataCurrentCF   -> rdb.dataCurrentHandle.handle,
-            RDB.AssetHistoryCF  -> rdb.assetHistoryHandle.handle,
-            RDB.OrderHistoryCF  -> rdb.orderHistoryHandle.handle,
-            RDB.ByHeightCF      -> rdb.byHeightHandle.handle
-          ).foreach { (cfName, cf) =>
+          RDB.CF.values.foreach { family =>
+            val cf = rdb.handle(family)
             Using.Manager { use =>
               val ro       = use(new ReadOptions().setTotalOrderSeek(true).setVerifyChecksums(false))
               val iterator = use(rdb.db.newIterator(cf, ro))
               iterator.seekToFirst()
 
               while (iterator.isValid) {
-                val keyPrefix   = ByteBuffer.wrap(iterator.key(), if (cfName == RDB.ByHeightCF) Ints.BYTES else 0, Shorts.BYTES).getShort
+                val keyPrefix   = ByteBuffer.wrap(iterator.key(), if (family == RDB.CF.ByHeight) Ints.BYTES else 0, Shorts.BYTES).getShort
                 val valueLength = iterator.value().length
                 val keyLength   = iterator.key().length
                 val large       = if (valueLength >= 1024) valueLength else 0
                 result.compute(
-                  (cfName, keyPrefix),
+                  (family.name, keyPrefix),
                   (_, maybePrev) =>
                     maybePrev match {
                       case null => Stats(1, keyLength, valueLength, large)
@@ -345,7 +334,7 @@ object Explorer extends ScorexLogging {
           val addressCount = rdb.db.get(Keys.lastAddressId).get.toInt
           log.info(s"Processing $addressCount addresses")
           val txCounts = new Array[Int](addressCount + 1)
-          rdb.db.iterateOver(KeyTag.AddressTransactionHeightTypeAndNums, Some(rdb.apiHandle.handle)) { e =>
+          rdb.db.iterateOver(KeyTag.AddressTransactionHeightTypeAndNums, Some(rdb.apiHandle)) { e =>
             txCounts(Longs.fromByteArray(e.getKey.slice(2, 10)).toInt) += readTransactionHNSeqAndType(e.getValue).size
           }
           log.info("Sorting result")
@@ -418,7 +407,7 @@ object Explorer extends ScorexLogging {
           val bf = GBloomFilter.create[Array[Byte]](Funnels.byteArrayFunnel(), 200_000_000L)
           log.info("Counting transactions")
           var count = 0L
-          rdb.db.iterateOver(KeyTag.TransactionMetaById, Some(rdb.txMetaHandle.handle)) { e =>
+          rdb.db.iterateOver(KeyTag.TransactionMetaById, Some(rdb.txMetaHandle)) { e =>
             bf.put(e.getKey.drop(2))
             count += 1
           }
@@ -435,7 +424,7 @@ object Explorer extends ScorexLogging {
           var counter = 0
           Using.Manager { use =>
             val ro   = use(new ReadOptions().setTotalOrderSeek(true).setVerifyChecksums(false))
-            val iter = use(rdb.db.newIterator(rdb.txMetaHandle.handle, ro))
+            val iter = use(rdb.db.newIterator(rdb.txMetaHandle, ro))
             iter.seekToFirst()
             // iter.seek(KeyTags.TransactionMetaById.prefixBytes) // Doesn't work, because of CappedPrefixExtractor(10)
 
@@ -446,7 +435,7 @@ object Explorer extends ScorexLogging {
           }
           log.info(s"Found $counter transaction IDs")
         case "TXM" =>
-          log.info(s"TxMeta column family: ${new String(rdb.txMetaHandle.handle.getName)}/${rdb.txMetaHandle.handle.getID}")
+          log.info(s"TxMeta column family: ${new String(rdb.txMetaHandle.getName)}/${rdb.txMetaHandle.getID}")
           val id = argument(1, "id")
           log.info(s"Load meta for $id")
           val meta = rdb.db.get(Keys.transactionMetaById(TransactionId(ByteStr.decodeBase58(id).get), rdb.txMetaHandle))
@@ -468,7 +457,7 @@ object Explorer extends ScorexLogging {
           log.info(s"Checked $nodeCount nodes")
         case "ABHC" =>
           log.info("Looking for asset balance history corruptions")
-          val count = checkAssetHistory(rdb)(message => log.warn(message))
+          val count = checkAssetBalanceHistory(rdb)(message => log.warn(message))
           log.info(s"Checked $count nodes")
         case "BHC" =>
           log.info("Looking for balance history corruptions")

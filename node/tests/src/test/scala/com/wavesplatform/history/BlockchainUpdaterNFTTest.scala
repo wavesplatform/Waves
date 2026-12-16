@@ -91,7 +91,7 @@ class BlockchainUpdaterNFTTest extends PropSpec with DomainScenarioDrivenPropert
         val persistedNfts = Seq.newBuilder[IssuedAsset]
         d.rdb.db.readOnly { ro =>
           val addressId = ro.get(Keys.addressId(firstAccount)).get
-          ro.iterateOver(KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray, Some(d.rdb.apiHandle.handle)) { e =>
+          ro.iterateOver(KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray, Some(d.rdb.apiHandle)) { e =>
             persistedNfts += IssuedAsset(ByteStr(e.getKey.takeRight(32)))
           }
         }
@@ -119,7 +119,7 @@ class BlockchainUpdaterNFTTest extends PropSpec with DomainScenarioDrivenPropert
       def persisted = d.rdb.db.readOnly { ro =>
         val addressId = ro.get(Keys.addressId(issuer.toAddress)).get
         val ids       = Seq.newBuilder[ByteStr]
-        ro.iterateOver(KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray, Some(d.rdb.apiHandle.handle)) { e =>
+        ro.iterateOver(KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray, Some(d.rdb.apiHandle)) { e =>
           ids += ByteStr(e.getKey.takeRight(32))
         }
         ids.result()

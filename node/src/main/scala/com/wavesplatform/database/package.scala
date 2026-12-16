@@ -542,8 +542,8 @@ package object database {
     }
 
     /** Visits the values of one tag in the by-height column family, in height order, skipping the other tags of each height */
-    def iterateOverByHeight(tag: KeyTag, cfh: RDB.ByHeightHandle)(f: (Height, Array[Byte]) => Unit): Unit =
-      iterateOver(Array.emptyByteArray, Some(cfh.handle)) { e =>
+    def iterateOverByHeight(tag: KeyTag, cfh: RDB.CF.ByHeight.Handle)(f: (Height, Array[Byte]) => Unit): Unit =
+      iterateOver(Array.emptyByteArray, Some(cfh)) { e =>
         val (height, keyTag) = Keys.parseByHeightKey(e.getKey)
         if (keyTag == tag.ordinal.toShort) f(height, e.getValue)
       }
@@ -678,7 +678,7 @@ package object database {
 
   def loadTransactions(height: Height, rdb: RDB): Seq[(TxMeta, Transaction)] = {
     val transactions = Seq.newBuilder[(TxMeta, Transaction)]
-    rdb.db.iterateOver(KeyTag.NthTransactionInfoAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txHandle.handle)) { e =>
+    rdb.db.iterateOver(KeyTag.NthTransactionInfoAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txHandle)) { e =>
       transactions += readTransaction(height)(e.getValue)
     }
     transactions.result()
@@ -686,7 +686,7 @@ package object database {
 
   def loadTxStateSnapshots(height: Height, rdb: RDB): Seq[TransactionStateSnapshot] = {
     val txSnapshots = Seq.newBuilder[TransactionStateSnapshot]
-    rdb.db.iterateOver(KeyTag.NthTransactionStateSnapshotAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txSnapshotHandle.handle)) { e =>
+    rdb.db.iterateOver(KeyTag.NthTransactionStateSnapshotAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txSnapshotHandle)) { e =>
       txSnapshots += TransactionStateSnapshot.parseFrom(e.getValue)
     }
     txSnapshots.result()

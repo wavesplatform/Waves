@@ -236,7 +236,7 @@ class RocksDBWriter(
     val valBufs = database.getValueBuffers(keys.size, 4)
 
     val result = rdb.db
-      .multiGetByteBuffers(java.util.Collections.nCopies(keys.size, rdb.dataCurrentHandle.handle), keyBufs.asJava, valBufs.asJava)
+      .multiGetByteBuffers(java.util.Collections.nCopies(keys.size, rdb.dataCurrentHandle), keyBufs.asJava, valBufs.asJava)
       .asScala
       .view
       .zip(keys)
@@ -256,7 +256,7 @@ class RocksDBWriter(
   override def hasData(address: Address): Boolean = {
     writableDB.readOnly { ro =>
       ro.get(Keys.addressId(address)).fold(false) { addressId =>
-        ro.prefixExists(KeyTag.Data.prefixBytes ++ addressId.toByteArray, rdb.dataCurrentHandle.handle)
+        ro.prefixExists(KeyTag.Data.prefixBytes ++ addressId.toByteArray, rdb.dataCurrentHandle)
       }
     }
   }
@@ -400,7 +400,7 @@ class RocksDBWriter(
         case a: IssuedAsset =>
           if (currentBalance.prevHeight == Height(0)) rw.put(Keys.assetHolder(a, addressId), ())
           rw.put(Keys.assetBalance(addressId, a), currentBalance)
-          rw.put(Keys.assetBalanceAt(addressId, a, currentBalance.height, rdb.assetHistoryHandle), balanceNode)
+          rw.put(Keys.assetBalanceAt(addressId, a, currentBalance.height, rdb.assetBalanceHistoryHandle), balanceNode)
 
           val isNFT = currentBalance.balance > 0 && assetStatics
             .get(a)
@@ -453,7 +453,7 @@ class RocksDBWriter(
         batchTop -= heights.size
       }
 
-      Using(writableDB.newIterator(rdb.txHandle.handle)) { iter =>
+      Using(writableDB.newIterator(rdb.txHandle)) { iter =>
         var counter = 0
         iter.seek(Keys.transactionAt(Height(fromHeight), TxNum(0.toShort), rdb.txHandle).keyBytes)
         while (
@@ -567,7 +567,7 @@ class RocksDBWriter(
 
       for ((orderId, (currentVolumeAndFee, volumeAndFeeNode)) <- filledQuantity) {
         rw.put(Keys.filledVolumeAndFee(orderId), currentVolumeAndFee)
-        volumeAndFeeNode.foreach(node => rw.put(Keys.previousOrderFill(orderId, currentVolumeAndFee.height, rdb.orderHistoryHandle), Some(node)))
+        volumeAndFeeNode.foreach(node => rw.put(Keys.previousOrderFill(orderId, currentVolumeAndFee.height, rdb.orderFillHistoryHandle), Some(node)))
       }
 
       for ((asset, (assetStatic, assetNum)) <- snapshot.assetStatics) {
@@ -752,21 +752,16 @@ class RocksDBWriter(
         disabledAliases = DisableHijackedAliases(rw)
       }
 
-      if (dbSettings.storeStateHashes) {
-        val prevStateHash =
-          if (height == 1) ByteStr.empty
-          else
-            rw.get(Keys.stateHash(Height(height) - 1, rdb.byHeightHandle))
-              .fold(
-                throw new IllegalStateException(
-                  s"Couldn't load state hash for ${height - 1}. Please rebuild the state or disable db.store-state-hashes"
-                )
-              )(_.totalHash)
+      val prevStateHash =
+        if (height == 1) ByteStr.empty
+        else
+          rw.get(Keys.stateHash(Height(height) - 1, rdb.byHeightHandle))
+            .getOrElse(throw new IllegalStateException(s"Missing state hash at height ${height - 1}. Please rebuild the state."))
+            .totalHash
 
-        val deterministicFinalityActivated = this.isFeatureActivated(BlockchainFeatures.DeterministicFinality, height)
-        val newStateHash                   = stateHash.createStateHash(prevStateHash, deterministicFinalityActivated)
-        rw.put(Keys.stateHash(Height(height), rdb.byHeightHandle), Some(newStateHash))
-      }
+      val deterministicFinalityActivated = this.isFeatureActivated(BlockchainFeatures.DeterministicFinality, height)
+      val newStateHash                   = stateHash.createStateHash(prevStateHash, deterministicFinalityActivated)
+      rw.put(Keys.stateHash(Height(height), rdb.byHeightHandle), Some(newStateHash))
     }
     log.trace(s"Finished persisting block ${blockMeta.id} at height $height")
   }
@@ -862,14 +857,14 @@ class RocksDBWriter(
   }
 
   private def batchCleanupAssetBalances(fromInclusive: Height, toExclusive: Height, rw: RW): Unit = {
-    val cf  = rdb.assetHistoryHandle.handle
+    val cf  = rdb.assetBalanceHistoryHandle
     val tag = KeyTag.AssetBalanceHistory.prefixBytes
-    rw.iterateOverWithSeek(tag, Keys.assetHistoryPrefix(fromInclusive), Some(cf)) { e =>
+    rw.iterateOverWithSeek(tag, Keys.assetBalanceHistoryPrefix(fromInclusive), Some(cf)) { e =>
       val key      = e.getKey
       val continue = Ints.fromByteArray(key.drop(tag.length)) < toExclusive.toInt
       if (continue) {
         val prev = readBalanceNode(e.getValue).prevHeight
-        if (prev != Height(0)) rw.delete(cf, Keys.assetHistoryPrefix(prev) ++ key.drop(tag.length + Ints.BYTES))
+        if (prev != Height(0)) rw.delete(cf, Keys.assetBalanceHistoryPrefix(prev) ++ key.drop(tag.length + Ints.BYTES))
       }
       continue
     }
@@ -878,7 +873,7 @@ class RocksDBWriter(
   // Every node in the range supersedes the one at its prevHeight, which no rollback can reach any more
   private def batchCleanupAccountData(fromInclusive: Height, toExclusive: Height, rw: RW): Unit = {
     val prefixLength = KeyTag.DataHistory.prefixBytes.length
-    val cfh          = rdb.dataHistoryHandle.handle
+    val cfh          = rdb.dataHistoryHandle
     rw.iterateOverWithSeek(KeyTag.DataHistory.prefixBytes, Keys.dataHistoryAtPrefix(fromInclusive), Some(cfh)) { e =>
       val key      = e.getKey
       val continue = Ints.fromByteArray(key.slice(prefixLength, prefixLength + Ints.BYTES)) < toExclusive.toInt
@@ -936,13 +931,18 @@ class RocksDBWriter(
           } yield addressId -> rw.get(Keys.idToAddress(addressId))
 
           val addressOfId = changedAddresses.toMap
-          val prefix      = Keys.assetHistoryPrefix(currentHeight)
-          rw.iterateOver(prefix, Some(rdb.assetHistoryHandle.handle)) { e =>
+          val prefix      = Keys.assetBalanceHistoryPrefix(currentHeight)
+          rw.iterateOver(prefix, Some(rdb.assetBalanceHistoryHandle)) { e =>
             val asset = IssuedAsset(ByteStr(e.getKey.slice(prefix.length, prefix.length + AssetIdLength)))
             val aid   = AddressId.fromByteArray(e.getKey.takeRight(Longs.BYTES))
             balancesToInvalidate += addressOfId(aid) -> asset
             if (readBalanceNode(e.getValue).prevHeight == Height(0)) rw.delete(Keys.assetHolder(asset, aid))
-            rollbackBalanceHistory(rw, Keys.assetBalance(aid, asset), Keys.assetBalanceAt(aid, asset, _, rdb.assetHistoryHandle), currentHeight)
+            rollbackBalanceHistory(
+              rw,
+              Keys.assetBalance(aid, asset),
+              Keys.assetBalanceAt(aid, asset, _, rdb.assetBalanceHistoryHandle),
+              currentHeight
+            )
           }
 
           rollbackDataEntries(rw, currentHeight, addressOfId) { (address, key) => accountDataToInvalidate += (address -> key) }
@@ -964,7 +964,7 @@ class RocksDBWriter(
               rw.delete(Keys.addressLeaseSeq(addressId, currentHeight, rdb.apiHandle))
 
             val nftPrefix = KeyTag.NftPossession.prefixBytes ++ KeyHelpers.hAddr(currentHeight, addressId)
-            rw.iterateOver(nftPrefix, Some(rdb.apiHandle.handle))(entry => rw.delete(rdb.apiHandle.handle, entry.getKey))
+            rw.iterateOver(nftPrefix, Some(rdb.apiHandle))(entry => rw.delete(rdb.apiHandle, entry.getKey))
           }
 
           writableDB
@@ -1101,7 +1101,7 @@ class RocksDBWriter(
   private def rollbackDataEntries(rw: RW, currentHeight: Height, addressOfId: Map[AddressId, Address])(onKey: (Address, String) => Unit): Unit = {
     val prefix  = Keys.dataHistoryAtPrefix(currentHeight)
     val changed = ArrayBuffer.empty[(AddressId, String, Height)]
-    rw.iterateOver(prefix, Some(rdb.dataHistoryHandle.handle)) { e =>
+    rw.iterateOver(prefix, Some(rdb.dataHistoryHandle)) { e =>
       val addressId = AddressId.fromByteArray(e.getKey.slice(prefix.length, prefix.length + Longs.BYTES))
       val key       = new String(e.getKey, prefix.length + Longs.BYTES, e.getKey.length - prefix.length - Longs.BYTES, StandardCharsets.UTF_8)
       changed += ((addressId, key, Height(Ints.fromByteArray(e.getValue.take(Ints.BYTES)))))
@@ -1168,7 +1168,7 @@ class RocksDBWriter(
     if (vf.height == height) {
       if (vf.prevHeight == Height(0)) rw.delete(curVfKey)
       else {
-        val archive = Keys.previousOrderFill(orderId, height, rdb.orderHistoryHandle)
+        val archive = Keys.previousOrderFill(orderId, height, rdb.orderFillHistoryHandle)
         val prev    = rw.get(archive).getOrElse(throw new IllegalStateException(s"Missing previous fill for $orderId at $height"))
         rw.delete(archive)
         rw.put(curVfKey, CurrentVolumeAndFee(prev.volume, prev.fee, vf.prevHeight, prev.prevHeight))
@@ -1286,7 +1286,7 @@ class RocksDBWriter(
     db.get(Keys.addressId(address)).flatMap { aid =>
       assetId match {
         case asset: IssuedAsset =>
-          db.assetBalanceAtHeight(aid, asset, height, rdb.assetHistoryHandle)
+          db.assetBalanceAtHeight(aid, asset, height, rdb.assetBalanceHistoryHandle)
         case Waves =>
           val key = Keys.wavesBalanceAt(aid, Height(height))
           Using(db.newIterator) { iter =>

@@ -6,7 +6,7 @@ import com.wavesplatform.database
 import com.wavesplatform.database.{AddressId, DBResource, Keys, RDB}
 import com.wavesplatform.state.{Height, LeaseDetails}
 
-private class LeaseByAddressIterator(resource: DBResource, apiHandle: RDB.ApiHandle, addressId: AddressId)
+private class LeaseByAddressIterator(resource: DBResource, apiHandle: RDB.CF.Api.Handle, addressId: AddressId)
     extends AbstractIterator[Seq[(ByteStr, LeaseDetails)]] {
   resource.withSafePrefixIterator(_.seekForPrev(Keys.addressLeaseSeq(addressId, Height(Int.MaxValue), apiHandle).keyBytes))(())
 
