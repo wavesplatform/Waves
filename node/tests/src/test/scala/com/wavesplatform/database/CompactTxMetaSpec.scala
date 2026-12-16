@@ -20,11 +20,11 @@ class CompactTxMetaSpec extends FreeSpec with DBCacheSettings {
     finally TestHelpers.deleteRecursively(path)
   }
 
-  private def l0Files(rdb: RDB): Long = rdb.db.getProperty(rdb.txMetaHandle.handle, "rocksdb.num-files-at-level0").toLong
+  private def l0Files(rdb: RDB): Long = rdb.db.getProperty(rdb.txMetaHandle, "rocksdb.num-files-at-level0").toLong
 
   "tx-meta L0 files are merged, data is preserved" in withDbSettings { settings =>
     Using.resource(RDB.open(settings)) { rdb =>
-      val h = rdb.txMetaHandle.handle
+      val h = rdb.txMetaHandle
       (1 to Batches).foreach { batch =>
         (1 to KeysPerBatch).foreach(i => rdb.db.put(h, s"key-$batch-$i".utf8Bytes, s"value-$batch-$i".utf8Bytes))
         Using.resource(new FlushOptions().setWaitForFlush(true))(rdb.db.flush(_, h))
@@ -37,7 +37,7 @@ class CompactTxMetaSpec extends FreeSpec with DBCacheSettings {
     Using.resource(RDB.open(settings)) { rdb =>
       l0Files(rdb) shouldBe 0
       for (batch <- 1 to Batches; i <- 1 to KeysPerBatch)
-        rdb.db.get(rdb.txMetaHandle.handle, s"key-$batch-$i".utf8Bytes) shouldBe s"value-$batch-$i".utf8Bytes
+        rdb.db.get(rdb.txMetaHandle, s"key-$batch-$i".utf8Bytes) shouldBe s"value-$batch-$i".utf8Bytes
     }
   }
 

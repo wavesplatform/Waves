@@ -1,20 +1,15 @@
 package com.wavesplatform.api
 
-import com.google.common.primitives.Longs
 import com.wavesplatform.account.Address
 import com.wavesplatform.common.state.ByteStr
-import com.wavesplatform.database.{AddressId, DBExt, Keys, RDB}
+import com.wavesplatform.database.{BalanceDistribution, Keys, RDB}
 import com.wavesplatform.state.{Height, StateSnapshot, TxMeta}
 import com.wavesplatform.transaction.{Asset, CreateAliasTransaction, Transaction, TransactionType}
 import monix.eval.Task
 import monix.reactive.Observable
-import org.rocksdb.RocksDB
-
-import scala.jdk.CollectionConverters.*
 
 package object common {
   import AddressTransactions.*
-  import BalanceDistribution.*
 
   def addressTransactions(
       rdb: RDB,
@@ -28,12 +23,12 @@ package object common {
       def loadISR(t: Transaction) =
         maybeDiff
           .flatMap { case (_, diff) => diff.scriptResults.get(t.id()) }
-          .orElse(loadInvokeScriptResult(rdb.db, rdb.apiHandle, m.height, txNum))
+          .orElse(loadInvokeScriptResult(rdb, m.height, txNum))
 
       def loadETM(t: Transaction) =
         maybeDiff
           .flatMap { case (_, diff) => diff.ethereumTransactionMeta.get(t.id()) }
-          .orElse(loadEthereumMetadata(rdb.db, rdb.apiHandle, m.height, txNum))
+          .orElse(loadEthereumMetadata(rdb, m.height, txNum))
 
       TransactionMeta.create(
         m.height,
@@ -46,22 +41,27 @@ package object common {
     }
 
   def balanceDistribution(
-      db: RocksDB,
+      rdb: RDB,
       height: Int,
       after: Option[Address],
       overrides: Map[(Address, Asset), Long],
-      globalPrefix: Array[Byte],
-      addressId: Array[Byte] => AddressId,
       asset: Asset
   ): Observable[(Address, Long)] =
-    db.resourceObservable
+    rdb.readOnlyObservable
       .flatMap { resource =>
-        resource.fullIterator.seek(
-          globalPrefix ++ after
-            .flatMap(address => resource.get(Keys.addressId(address)))
-            .fold(Array.emptyByteArray)(id => Longs.toByteArray(id.toLong + 1))
-        )
-        Observable.fromIterator(Task(new BalanceIterator(resource, globalPrefix, addressId, asset, height, overrides).asScala.filter(_._2 > 0)))
+        val cursor = after.flatMap(address => resource.get(Keys.addressId(address)))
+        Observable.fromIterator(Task {
+          var pending = overrides.collect {
+            case ((address, `asset`), value) if cursor.forall(id => resource.get(Keys.addressId(address)).forall(_.toLong > id.toLong)) =>
+              address -> value
+          }
+          val balances = BalanceDistribution.iterator(resource, asset, height, cursor).map { case (address, balance) =>
+            val adjusted = pending.getOrElse(address, balance)
+            pending = pending.removed(address)
+            address -> adjusted
+          }
+          (balances ++ pending.iterator).filter(_._2 > 0)
+        })
       }
 
   def aliasesOfAddress(
@@ -69,7 +69,7 @@ package object common {
       maybeDiff: => Option[(Height, StateSnapshot)],
       address: Address
   ): Observable[(Height, CreateAliasTransaction)] = {
-    val disabledAliases = rdb.db.get(Keys.disabledAliases)
+    val disabledAliases = rdb.get(Keys.disabledAliases)
     addressTransactions(rdb, maybeDiff, address, Some(address), Set(TransactionType.CreateAlias), None)
       .collect {
         case TransactionMeta(height, cat: CreateAliasTransaction, TxMeta.Status.Succeeded)
@@ -90,11 +90,11 @@ package object common {
       ist =>
         maybeSnapshot
           .flatMap { case (_, s) => s.scriptResults.get(ist.id()) }
-          .orElse(loadInvokeScriptResult(rdb.db, rdb.txMetaHandle, rdb.apiHandle, ist.id())),
+          .orElse(loadInvokeScriptResult(rdb, ist.id())),
       et =>
         maybeSnapshot
           .flatMap { case (_, s) => s.ethereumTransactionMeta.get(et.id()) }
-          .orElse(loadEthereumMetadata(rdb.db, rdb.txMetaHandle, rdb.apiHandle, et.id()))
+          .orElse(loadEthereumMetadata(rdb, et.id()))
     )
   }
 }

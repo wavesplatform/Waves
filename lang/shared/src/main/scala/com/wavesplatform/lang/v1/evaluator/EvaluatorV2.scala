@@ -58,7 +58,8 @@ class EvaluatorV2(
 
   // One evaluation: the continuations of the evaluated subexpressions are frames on an explicit stack, see docs/notes/ride-evaluator.md.
   private final class Run(start: EXPR, root: Slot) {
-    private val frames = new java.util.ArrayDeque[Frame]()
+    private val functions = ctx.ec.functions
+    private val frames    = new java.util.ArrayDeque[Frame]()
 
     // The next expression to evaluate; null when the last step finished with `unused` or `error`.
     private var expr: EXPR              = null
@@ -100,7 +101,7 @@ class EvaluatorV2(
     def resumeWith(outcome: Either[Throwable, (Either[ExecutionError, EVALUATED], Int)]): Unit = {
       val call = suspended
       suspended = null
-      completeNativeCall(call.slot, nativeResult(call.function, outcome.fold(throw _, identity)))
+      completeNativeCall(call.slot, nativeResult(call.function, outcome.fold(throw _, identity), limit, fixedThrownError))
     }
 
     private def evaluate(e: EXPR, s: Slot, l: Int, b: List[BLOCK_DEF]): Unit = {
@@ -232,41 +233,41 @@ class EvaluatorV2(
     private def evaluateFunction(f: CallFrame, l: Int): Unit = {
       if (newMode) frames.push(NewModeFrame(f.fc, l))
       f.fc.function match {
-        case FunctionHeader.Native(_) => evaluateNativeFunction(f.fc, f.slot, l)
-        case FunctionHeader.User(_, name) =>
-          findCallee(f, l, name) match {
+        case native: FunctionHeader.Native => evaluateNativeFunction(native, f.fc, f.slot, l)
+        case user: FunctionHeader.User =>
+          findCallee(f, l, user) match {
             case Some((func, precalculatedLimit, scope)) => callUserFunction(f, l, func, precalculatedLimit, scope)
-            case None                                    => evaluateConstructor(f.fc, f.slot, l, name)
+            case None                                    => evaluateConstructor(f.fc, f.slot, l, user.name)
           }
       }
     }
 
-    private def evaluateNativeFunction(fc: FUNCTION_CALL, s: Slot, l: Int): Unit =
-      ctx.ec.functions.get(fc.function) match {
-        case None => fail(s"function '${fc.function}' not found", l)
-        case Some(function) =>
-          val cost = function.costByLibVersion(stdLibVersion).toInt
-          if (l < cost) done(l)
-          else {
-            val native = function.asInstanceOf[NativeFunction[Environment]]
-            val args   = fc.args.asInstanceOf[List[EVALUATED]]
-            native.ev match {
-              case f: Extended[Environment] =>
-                // Deferred, so that what evaluate throws fails the Coeval and is handled like what running it throws.
-                val coeval = Coeval
-                  .defer(f.evaluate[Id](ctx.ec.environment, args, l - cost))
-                  .map { case (result, unusedComplexity) =>
-                    result.map { case (evaluated, log) =>
-                      log.foreach { case (logItemName, logItemValue) => ctx.log(LET(logItemName, TRUE), logItemValue) }
-                      evaluated
-                    } -> unusedComplexity
-                  }
-                suspended = SuspendedCall(native, s, coeval)
-              case f: Simple[Environment] =>
-                completeNativeCall(s, nativeResult(native, (f.evaluate(ctx.ec.environment, args), l - cost)))
-            }
+    private def evaluateNativeFunction(header: FunctionHeader.Native, fc: FUNCTION_CALL, s: Slot, l: Int): Unit = {
+      val native = functions.native(header.name)
+      if (native == null) fail(s"function '$header' not found", l)
+      else {
+        val cost = native.costByLibVersion(stdLibVersion).toInt
+        if (l < cost) done(l)
+        else {
+          val args = fc.args.asInstanceOf[List[EVALUATED]]
+          native.ev match {
+            case f: Extended[Environment] =>
+              // Deferred, so that what evaluate throws fails the Coeval and is handled like what running it throws.
+              val coeval = Coeval
+                .defer(f.evaluate[Id](ctx.ec.environment, args, l - cost))
+                .map { case (result, unusedComplexity) =>
+                  result.map { case (evaluated, log) =>
+                    log.foreach { case (logItemName, logItemValue) => ctx.log(LET(logItemName, TRUE), logItemValue) }
+                    evaluated
+                  } -> unusedComplexity
+                }
+              suspended = SuspendedCall(native, s, coeval)
+            case f: Simple[Environment] =>
+              completeNativeCall(s, nativeResult(native, (f.evaluate(ctx.ec.environment, args), l - cost), limit, fixedThrownError))
           }
+        }
       }
+    }
 
     private def completeNativeCall(s: Slot, result: Either[(ExecutionError, Int), (EVALUATED, Int)]): Unit =
       result match {
@@ -276,38 +277,10 @@ class EvaluatorV2(
         case Left((e, u)) => fail(e, u)
       }
 
-    // What a native call leaves, with the unused complexity; `outcome` is evaluated here, so an exception it throws becomes the call's error.
-    private def nativeResult(
-        function: NativeFunction[Environment],
-        outcome: => (Either[ExecutionError, EVALUATED], Int)
-    ): Either[(ExecutionError, Int), (EVALUATED, Int)] =
-      try {
-        val (result, evaluatedComplexity) = outcome
-        result.bimap(
-          {
-            // The whole limit of the evaluation, not the complexity left at this call: changing it would change past results.
-            case e: ThrownError if !fixedThrownError && function.ev.isInstanceOf[Extended[Environment]] => (e, EvaluatorV2.this.limit)
-            case e: ThrownError if !fixedThrownError                                                    => (e, 0)
-            case e                                                                                      => (e, evaluatedComplexity)
-          },
-          (_, evaluatedComplexity)
-        )
-      } catch {
-        case _: SecurityException =>
-          Left((CommonError(s"""An access to ${function.ev} is denied"""), 0))
-        case NonFatal(e) =>
-          val error = e.getMessage match {
-            case null => e.toString
-            case msg  => msg
-          }
-          Left((CommonError(s"""An error during run ${function.ev}: ${e.getClass} $error"""), 0))
-      }
-
     // A function of the context, or one declared in the enclosing blocks, with its precalculated limit and the blocks it sees.
-    private def findCallee(f: CallFrame, l: Int, name: String): Option[(FUNC, Option[Int], List[BLOCK_DEF])] =
-      ctx.ec.functions
-        .get(f.fc.function)
-        .map(_.asInstanceOf[UserFunction[Environment]])
+    private def findCallee(f: CallFrame, l: Int, header: FunctionHeader.User): Option[(FUNC, Option[Int], List[BLOCK_DEF])] =
+      functions
+        .user(header)
         .map { uf =>
           val func = FUNC(uf.name, uf.argList, uf.ev[Id](ctx.ec.environment, f.startArgs))
           val precalculatedLimit =
@@ -315,7 +288,7 @@ class EvaluatorV2(
             else None
           (func, precalculatedLimit, f.blocks)
         }
-        .orElse(findUserFunction(name, f.blocks).map { case (func, scope) => (func, None, scope) })
+        .orElse(findUserFunction(header.name, f.blocks).map { case (func, scope) => (func, None, scope) })
 
     // Replaces the call with a copy of the function body wrapped in blocks with the arguments, and evaluates it.
     private def callUserFunction(f: CallFrame, l: Int, func: FUNC, precalculatedLimit: Option[Int], functionScopeBlocks: List[BLOCK_DEF]): Unit = {
@@ -418,7 +391,48 @@ object EvaluatorV2 {
       case Nil                                             => None
     }
 
-  private def constructorArgsTypesError(objectType: CASETYPEREF, passedArgs: List[EVALUATED]): Option[String] = {
+  // What a native call leaves, with the unused complexity; `outcome` is evaluated here, so an exception it throws becomes the call's error.
+  private[evaluator] def nativeResult(
+      function: NativeFunction[Environment],
+      outcome: => (Either[ExecutionError, EVALUATED], Int),
+      limit: Int,
+      fixedThrownError: Boolean
+  ): Either[(ExecutionError, Int), (EVALUATED, Int)] =
+    try {
+      val (result, evaluatedComplexity) = outcome
+      result.bimap(nativeError(function, _, evaluatedComplexity, limit, fixedThrownError), (_, evaluatedComplexity))
+    } catch {
+      case NonFatal(e) => Left((nativeException(function, e), 0))
+    }
+
+  // The error a native call returned, with the complexity left after it.
+  private[evaluator] def nativeError(
+      function: NativeFunction[Environment],
+      e: ExecutionError,
+      evaluatedComplexity: Int,
+      limit: Int,
+      fixedThrownError: Boolean
+  ): (ExecutionError, Int) =
+    e match {
+      // The whole limit of the evaluation, not the complexity left at this call: changing it would change past results.
+      case e: ThrownError if !fixedThrownError && function.ev.isInstanceOf[Extended[Environment]] => (e, limit)
+      case e: ThrownError if !fixedThrownError                                                    => (e, 0)
+      case e                                                                                      => (e, evaluatedComplexity)
+    }
+
+  // The error a non-fatal exception thrown by a native call becomes; it leaves no complexity.
+  private[evaluator] def nativeException(function: NativeFunction[Environment], e: Throwable): ExecutionError =
+    e match {
+      case _: SecurityException => CommonError(s"""An access to ${function.ev} is denied""")
+      case e =>
+        val error = e.getMessage match {
+          case null => e.toString
+          case msg  => msg
+        }
+        CommonError(s"""An error during run ${function.ev}: ${e.getClass} $error""")
+    }
+
+  private[evaluator] def constructorArgsTypesError(objectType: CASETYPEREF, passedArgs: List[EVALUATED]): Option[String] = {
     def str[T](l: List[T]) = l.mkString("(", ", ", ")")
 
     if (objectType.fields.size != passedArgs.size)
@@ -432,6 +446,7 @@ object EvaluatorV2 {
     }
   }
 
+  /** An unevaluated result signals incomplete execution. Only V2 returns a resumable partial tree. See docs/notes/ride-evaluator.md. */
   def applyLimitedCoeval(
       expr: EXPR,
       logExtraInfo: LogExtraInfo,
@@ -442,6 +457,48 @@ object EvaluatorV2 {
       newMode: Boolean,
       checkConstructorArgsTypes: Boolean = false,
       enableExecutionLog: Boolean = false,
+      fixedThrownError: Boolean
+  ): Coeval[Either[(ExecutionError, Int, Log[Id]), (EXPR, Int, Log[Id])]] =
+    ScopeEvaluator.mode match {
+      case ScopeEvaluator.Mode.V2 =>
+        applyLimitedCoevalV2(
+          expr,
+          logExtraInfo,
+          limit,
+          ctx,
+          stdLibVersion,
+          correctFunctionCallScope,
+          newMode,
+          checkConstructorArgsTypes,
+          enableExecutionLog,
+          fixedThrownError
+        )
+      case mode =>
+        ScopeEvaluator.applyLimitedCoeval(
+          expr,
+          logExtraInfo,
+          limit,
+          ctx,
+          stdLibVersion,
+          correctFunctionCallScope,
+          newMode,
+          checkConstructorArgsTypes,
+          enableExecutionLog,
+          fixedThrownError,
+          check = mode == ScopeEvaluator.Mode.Check
+        )
+    }
+
+  private[lang] def applyLimitedCoevalV2(
+      expr: EXPR,
+      logExtraInfo: LogExtraInfo,
+      limit: Int,
+      ctx: EvaluationContext[Environment, Id],
+      stdLibVersion: StdLibVersion,
+      correctFunctionCallScope: Boolean,
+      newMode: Boolean,
+      checkConstructorArgsTypes: Boolean,
+      enableExecutionLog: Boolean,
       fixedThrownError: Boolean
   ): Coeval[Either[(ExecutionError, Int, Log[Id]), (EXPR, Int, Log[Id])]] = {
     val log = ListBuffer[LogItem[Id]]()
@@ -532,7 +589,7 @@ object EvaluatorV2 {
       fixedThrownError
     )
 
-  private def logCall(
+  private[evaluator] def logCall(
       loggedCtx: LoggedEvaluationContext[Environment, Id],
       logExtraInfo: LogExtraInfo,
       exprCopy: EXPR,
@@ -565,7 +622,7 @@ object EvaluatorV2 {
     }
   }
 
-  private def logFunc(
+  private[evaluator] def logFunc(
       fc: FUNCTION_CALL,
       ctx: LoggedEvaluationContext[Environment, Id],
       stdLibVersion: StdLibVersion,

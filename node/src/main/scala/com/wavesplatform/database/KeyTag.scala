@@ -1,7 +1,9 @@
 package com.wavesplatform.database
 
 import com.google.common.primitives.Shorts
+import com.wavesplatform.database.RDB.CF
 
+// Ordinals are part of the on-disk format. Append new tags or bump StorageVersion.
 enum KeyTag {
   case Version,
     Height,
@@ -20,8 +22,6 @@ enum KeyTag {
     FilledVolumeAndFee,
     ChangedAddresses,
     ChangedWavesBalances,
-    ChangedAssetBalances,
-    ChangedDataKeys,
     AddressIdOfAlias,
     LastAddressId,
     AddressId,
@@ -41,13 +41,11 @@ enum KeyTag {
     LastCleanupHeight,
     BlockInfoAtHeight,
     NthTransactionInfoAtHeight,
-    AddressTransactionSeqNr,
     AddressTransactionHeightTypeAndNums,
     TransactionMetaById,
     InvokeScriptResult,
     DisabledAliases,
     AssetStaticInfo,
-    NftCount,
     NftPossession,
     IssuedAssets,
     UpdatedAssets,
@@ -57,14 +55,29 @@ enum KeyTag {
     NthTransactionStateSnapshotAtHeight,
     MaliciousMinerBanHeights,
     BlockStateHash,
-    AddressLeaseInfoSeqNr,
     AddressLeaseInfoSeq,
     FinalizedBlockHeight,
     FinalizedBlockHeightAt,
     CommittedGenerators,
     ConflictGenerators,
     CommitmentTransactions,
-    GeneratorBalances
+    GeneratorBalances,
+    AssetHolder
+
+  def columnFamily: CF = this match {
+    case TransactionMetaById                                                                                                     => CF.TxMeta
+    case NthTransactionInfoAtHeight                                                                                              => CF.Tx
+    case NthTransactionStateSnapshotAtHeight                                                                                     => CF.TxSnapshot
+    case AddressTransactionHeightTypeAndNums | AddressLeaseInfoSeq | EthereumTransactionMeta | NftPossession | GeneratorBalances => CF.Api
+    case DataHistory                                                                                                             => CF.DataHistory
+    case InvokeScriptResult                                                                                                      => CF.InvokeResults
+    case BlockInfoAtHeight | IssuedAssets | UpdatedAssets | SponsoredAssets | CarryFee | StateHash | BlockStateHash | FinalizedBlockHeightAt =>
+      CF.ByHeight
+    case Data                      => CF.DataCurrent
+    case AssetBalanceHistory       => CF.AssetBalanceHistory
+    case FilledVolumeAndFeeHistory => CF.OrderFillHistory
+    case _                         => CF.Default
+  }
 
   def prefixBytes: Array[Byte] = Shorts.toByteArray(ordinal.toShort)
 }

@@ -5,6 +5,7 @@ import com.wavesplatform.WithNewDBForEachTest
 import com.wavesplatform.account.KeyPair
 import com.wavesplatform.block.Block
 import com.wavesplatform.common.utils.EitherExt2.*
+import com.wavesplatform.database.StateCache
 import com.wavesplatform.lagonaki.mocks.TestBlock
 import com.wavesplatform.lang.script.Script
 import com.wavesplatform.lang.v1.estimator.v2.ScriptEstimatorV2
@@ -13,7 +14,7 @@ import com.wavesplatform.state.*
 import com.wavesplatform.state.utils.TestRocksDB
 import com.wavesplatform.test.FreeSpec
 import com.wavesplatform.transaction.smart.script.ScriptCompiler
-import com.wavesplatform.transaction.{BlockchainUpdater, GenesisTransaction, TxHelpers}
+import com.wavesplatform.transaction.{GenesisTransaction, Transaction, TxHelpers}
 import com.wavesplatform.utils.Time
 import org.scalacheck.Gen
 
@@ -72,6 +73,56 @@ class ScriptCacheTest extends FreeSpec with WithNewDBForEachTest {
   }
 
   "ScriptCache" - {
+    "does not cache missing account scripts" in {
+      val writer = TestRocksDB.withFunctionalitySettings(db, TestFunctionalitySettings.Stub)
+      try {
+        val address = TxHelpers.signer(1).toAddress
+        writer.accountScript(address) shouldBe None
+        writer.accountScript(address) shouldBe None
+
+        writer.cacheStats.toMap.apply(StateCache.AccountScript).missCount() shouldBe 2L
+      } finally writer.close()
+    }
+
+    "updates and invalidates persisted scripts across replacement, removal and rollback" in {
+      val scripts = mkScripts(2)
+      withBlockchain(blockGen(scripts.take(1), _)) { case (accounts, bcu) =>
+        val account = accounts.head
+        val address = account.toAddress
+        val writer  = bcu.rocksdb
+        def stats   = writer.cacheStats.toMap.apply(StateCache.AccountScript)
+
+        def append(txs: Transaction*): Block = {
+          val prev  = bcu.lastBlockHeader.get
+          val block = TestBlock.create(time = prev.header.timestamp + 2, ref = prev.id(), txs = txs).block
+          bcu.processBlock(block, block.header.generationSignature, snapshot = None, generatorSet = Seq.empty).explicitGet()
+          block
+        }
+
+        // The writer sees each script change only after the following block.
+        val original    = bcu.lastBlockHeader.get
+        val replacement = scripts.last._1
+        val changed     = append(TxHelpers.setScript(account, replacement, FEE, timestamp = original.header.timestamp + 1))
+        writer.accountScript(address).map(_.script) shouldBe Some(scripts.head._1)
+
+        append(TxHelpers.removeScript(account, FEE, timestamp = changed.header.timestamp + 1))
+        writer.accountScript(address).map(_.script) shouldBe Some(replacement)
+        append()
+        writer.hasAccountScript(address) shouldBe false
+        val misses = stats.missCount()
+        writer.accountScript(address) shouldBe None
+        stats.missCount() shouldBe misses + 1
+
+        bcu.removeAfter(changed.id()).explicitGet()
+        writer.accountScript(address).map(_.script) shouldBe Some(replacement)
+        val hits = stats.hitCount()
+        writer.accountScript(address).map(_.script) shouldBe Some(replacement)
+        stats.hitCount() shouldBe hits + 1
+        bcu.removeAfter(original.id()).explicitGet()
+        writer.accountScript(address).map(_.script) shouldBe Some(scripts.head._1)
+      }
+    }
+
     "return correct script after overflow" in {
       val scripts = mkScripts(CACHE_SIZE * 10)
 
@@ -126,7 +177,7 @@ class ScriptCacheTest extends FreeSpec with WithNewDBForEachTest {
 
   }
 
-  def withBlockchain(gen: Time => Gen[(Seq[KeyPair], Seq[Block])])(f: (Seq[KeyPair], Blockchain & BlockchainUpdater) => Unit): Unit = {
+  def withBlockchain(gen: Time => Gen[(Seq[KeyPair], Seq[Block])])(f: (Seq[KeyPair], BlockchainUpdaterImpl) => Unit): Unit = {
     val settings0 = WavesSettings.fromRootConfig(loadConfig(ConfigFactory.load()))
     val settings  = settings0.copy(featuresSettings = settings0.featuresSettings.copy(autoShutdownOnUnsupportedFeature = false))
     val defaultWriter = TestRocksDB.withFunctionalitySettings(

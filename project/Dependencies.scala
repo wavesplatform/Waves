@@ -62,7 +62,7 @@ object Dependencies {
   val machinist       = "org.typelevel"      %% "machinist"         % "0.6.8"
   val logback         = "ch.qos.logback"      % "logback-classic"   % "1.6.8"
   val asyncHttpClient = "org.asynchttpclient" % "async-http-client" % "3.0.14"
-  val curve25519      = "com.wavesplatform"   % "curve25519-java"   % "0.6.6"
+  val curve25519      = "com.wavesplatform"   % "curve25519-java"   % "0.7.0-SNAPSHOT"
   val nettyHandler    = nettyModule("handler")
 
   val playJson = "org.playframework" %% "play-json" % "3.0.6"
@@ -145,7 +145,7 @@ object Dependencies {
   )
 
   // Check https://github.com/facebook/rocksdb/issues/13893 before bumping
-  private val rocksdb = "org.rocksdb" % "rocksdbjni" % "11.8.1"
+  private val rocksdb = "org.rocksdb" % "rocksdbjni" % "11.14.0"
   // Linux-only natives of the above; the docker image ships this jar instead (see stageForDocker).
   val rocksdbForLinux: ModuleID = rocksdb.classifier("linux64")
 

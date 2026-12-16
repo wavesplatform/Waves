@@ -49,7 +49,6 @@ class DebugApiRouteSpec
     with SharedSchedulerMixin {
 
   override def settings: WavesSettings = DomainPresets.ContinuationTransaction.copy(
-    dbSettings = DomainPresets.ContinuationTransaction.dbSettings.copy(storeStateHashes = true),
     restAPISettings = restAPISettings
   )
 
@@ -155,9 +154,12 @@ class DebugApiRouteSpec
 
   routePath("/stateHash") - {
     "works" - {
-      "at nonexistent height" in {
-        Get(routePath(s"/stateHash/${domain.blockchain.height}")) ~> route ~> check {
-          status shouldBe StatusCodes.NotFound
+      "returns 404 for zero, liquid and future heights" in {
+        val height = domain.blockchain.height
+        Seq(0, height, height + 1).foreach { h =>
+          Get(routePath(s"/stateHash/$h")) ~> route ~> check {
+            status shouldBe StatusCodes.NotFound
+          }
         }
       }
 

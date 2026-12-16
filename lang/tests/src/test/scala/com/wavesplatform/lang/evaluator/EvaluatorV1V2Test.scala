@@ -240,7 +240,7 @@ class EvaluatorV1V2Test extends PropSpec with EitherValues {
           Contextful.empty[Id],
           typeDefs = Map.empty,
           letDefs = Map(("p", LazyVal.fromEvaluated[Id](pointInstance))),
-          functions = Map.empty
+          functions = RuntimeFunctionMap.empty[NoContext]
         )
       ),
       expr = FUNCTION_CALL(sumLong.header, List(GETTER(REF("p"), "X"), CONST_LONG(2)))
@@ -269,7 +269,7 @@ class EvaluatorV1V2Test extends PropSpec with EitherValues {
           ("p", LazyVal.fromEvaluated[Id](pointInstance)),
           ("badVal", LazyVal.apply[Id](EitherT.leftT[[A] =>> Eval[A], EVALUATED]("Error")))
         ),
-        functions = Map.empty
+        functions = RuntimeFunctionMap.empty[NoContext]
       )
     )
     forAll(blockBuilder) { block =>
@@ -296,7 +296,7 @@ class EvaluatorV1V2Test extends PropSpec with EitherValues {
             Contextful.empty[Id],
             typeDefs = Map.empty,
             letDefs = Map.empty,
-            functions = Map(f.header -> f)
+            functions = RuntimeFunctionMap.from(Seq(f))
           )
         )
         .asInstanceOf[EvaluationContext[Environment, Id]]

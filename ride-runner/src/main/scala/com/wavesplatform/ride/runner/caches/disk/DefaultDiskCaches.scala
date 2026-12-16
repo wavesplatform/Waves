@@ -195,7 +195,7 @@ class DefaultDiskCaches private (storage: RideDbAccess, initialBlockHeadersLastH
         val onHeight = p.value
         removed = removed.prependedAll(onHeight)
 
-        ctx.delete(p.dbEntry.getKey, KvPairs.AliasesByHeight.columnFamilyHandle)
+        ctx.delete(p.dbEntry.getKey, None)
         onHeight.foreach(k => ctx.delete(KvPairs.Aliases.at(k)))
       }
       removed
@@ -328,7 +328,7 @@ class DefaultDiskCaches private (storage: RideDbAccess, initialBlockHeadersLastH
         val txsOnHeight = p.value
         removedTxs = removedTxs.prependedAll(txsOnHeight)
 
-        ctx.delete(p.dbEntry.getKey, KvPairs.TransactionsByHeight.columnFamilyHandle)
+        ctx.delete(p.dbEntry.getKey, None)
         txsOnHeight.foreach(key => ctx.delete(KvPairs.Transactions.at(key)))
       }
       removedTxs
@@ -372,7 +372,7 @@ class DefaultDiskCaches private (storage: RideDbAccess, initialBlockHeadersLastH
     }
 
     override def removeFrom(fromHeight: Height)(implicit ctx: ReadWrite): Unit = {
-      ctx.iterateOverPrefix(Key.at(fromHeight)) { x => ctx.delete(x.getKey, Key.columnFamilyHandle) }
+      ctx.iterateOverPrefix(Key.at(fromHeight)) { x => ctx.delete(x.getKey, None) }
 
       val newLastHeight = fromHeight - 1
       lastHeight = if (ctx.has(Key.at(newLastHeight))) {
