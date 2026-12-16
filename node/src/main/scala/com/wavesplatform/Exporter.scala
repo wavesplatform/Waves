@@ -102,23 +102,26 @@ object Exporter extends ScorexLogging {
     var exportedBlocksBytes    = 0L
     var exportedSnapshotsBytes = 0L
 
-    new BlockSnapshotIterator(rdb, height, exportSnapshots).asScala.foreach { case (h, meta, txs, txSnapshots) =>
-      val txCount = txs.length
-      if (exportSnapshots && txCount != txSnapshots.length)
-        throw new RuntimeException(
-          s"${txSnapshots.length} snapshot(s) don't match $txCount transaction(s) on height $h, data is corrupted"
-        )
-      exportedBlocksBytes += IO.writeLengthPrefixed(blocksStream, blockBytes(h, meta, txs, legacy))
-      snapshotsStream.foreach { output =>
-        exportedSnapshotsBytes += IO.exportBlockTxSnapshots(output, txSnapshots)
-      }
+    val blocks = new BlockSnapshotIterator(rdb, height, exportSnapshots)
+    try
+      blocks.asScala.foreach { case (h, meta, txs, txSnapshots) =>
+        val txCount = txs.length
+        if (exportSnapshots && txCount != txSnapshots.length)
+          throw new IllegalStateException(
+            s"Found ${txSnapshots.length} snapshots for $txCount transactions at height $h. Export requires waves.db.store-transaction-state-snapshots = true during sync."
+          )
+        exportedBlocksBytes += IO.writeLengthPrefixed(blocksStream, blockBytes(h, meta, txs, legacy))
+        snapshotsStream.foreach { output =>
+          exportedSnapshotsBytes += IO.exportBlockTxSnapshots(output, txSnapshots)
+        }
 
-      if (h % math.max(1, height / 10) == 0) {
-        log.info(
-          s"$h blocks exported, ${humanReadableSize(exportedBlocksBytes)} written for blocks${snapshotsLogInfo(exportSnapshots, exportedSnapshotsBytes)}"
-        )
+        if (h % math.max(1, height / 10) == 0) {
+          log.info(
+            s"$h blocks exported, ${humanReadableSize(exportedBlocksBytes)} written for blocks${snapshotsLogInfo(exportSnapshots, exportedSnapshotsBytes)}"
+          )
+        }
       }
-    }
+    finally blocks.closeResources()
     (exportedBlocksBytes, exportedSnapshotsBytes)
   }
 
@@ -209,14 +212,8 @@ object Exporter extends ScorexLogging {
             }
           } else Seq.empty
           (h, meta, txs, snapshots)
-        } else {
-          closeResources()
-          endOfData()
-        }
-      } else {
-        closeResources()
-        endOfData()
-      }
+        } else endOfData()
+      } else endOfData()
     }
 
     def closeResources(): Unit = {
@@ -270,16 +267,13 @@ object Exporter extends ScorexLogging {
           dbIterator.next()
           computeNext()
         }
-      } else {
-        closeResources()
-        endOfData()
-      }
+      } else endOfData()
     }
 
     def closeResources(): Unit = {
-      snapshot.close()
-      readOptions.close()
       dbIterator.close()
+      readOptions.close()
+      db.releaseSnapshot(snapshot)
     }
   }
 

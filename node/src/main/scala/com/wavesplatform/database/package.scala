@@ -684,16 +684,17 @@ package object database {
     transactions.result()
   }
 
-  def loadTxStateSnapshots(height: Height, rdb: RDB): Seq[TransactionStateSnapshot] = {
+  def loadTxStateSnapshots(height: Height, rdb: RDB, transactionCount: Int): Option[Seq[TransactionStateSnapshot]] = {
     val txSnapshots = Seq.newBuilder[TransactionStateSnapshot]
     rdb.db.iterateOver(KeyTag.NthTransactionStateSnapshotAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txSnapshotHandle)) { e =>
       txSnapshots += TransactionStateSnapshot.parseFrom(e.getValue)
     }
-    txSnapshots.result()
+    val snapshots = txSnapshots.result()
+    Option.when(snapshots.size == transactionCount)(snapshots)
   }
 
-  def loadTxStateSnapshotsWithStatus(height: Height, rdb: RDB, transactions: Seq[Transaction]): Seq[(StateSnapshot, TxMeta.Status)] =
-    loadTxStateSnapshots(height, rdb).zip(transactions).map { case (s, tx) => PBSnapshots.fromProtobuf(s, tx.id(), height) }
+  def loadTxStateSnapshotsWithStatus(height: Height, rdb: RDB, transactions: Seq[Transaction]): Option[Seq[(StateSnapshot, TxMeta.Status)]] =
+    loadTxStateSnapshots(height, rdb, transactions.size).map(_.zip(transactions).map { case (s, tx) => PBSnapshots.fromProtobuf(s, tx.id(), height) })
 
   def loadBlock(height: Height, rdb: RDB): Option[Block] =
     for {

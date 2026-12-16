@@ -643,10 +643,11 @@ class RocksDBWriter(
           val txId = TransactionId(id)
 
           val size = rw.put(Keys.transactionAt(h, num, rdb.txHandle), Some((meta, tx)))
-          rw.put(
-            Keys.transactionStateSnapshotAt(h, num, rdb.txSnapshotHandle),
-            Some(PBSnapshots.toProtobuf(txInfo.snapshot, txInfo.status))
-          )
+          if (dbSettings.storeTransactionStateSnapshots)
+            rw.put(
+              Keys.transactionStateSnapshotAt(h, num, rdb.txSnapshotHandle),
+              Some(PBSnapshots.toProtobuf(txInfo.snapshot, txInfo.status))
+            )
           rw.put(
             Keys.transactionMetaById(txId, rdb.txMetaHandle),
             Some(TransactionMeta(height, num.toShort, tx.tpe.id, meta.status.protobuf, 0, size))
@@ -1020,6 +1021,7 @@ class RocksDBWriter(
               rw.delete(Keys.transactionAt(currentHeight, num, rdb.txHandle))
               rw.delete(Keys.transactionMetaById(TransactionId(tx.id()), rdb.txMetaHandle))
             }
+            // A previous run may have stored snapshots even if storage is now disabled.
             rw.delete(Keys.transactionStateSnapshotAt(currentHeight, num, rdb.txSnapshotHandle))
           }
 
@@ -1078,7 +1080,7 @@ class RocksDBWriter(
           )
 
           val snapshot = if (isLightMode) {
-            Some(BlockSnapshot(block.id(), loadTxStateSnapshotsWithStatus(currentHeight, rdb, block.transactionData)))
+            loadTxStateSnapshotsWithStatus(currentHeight, rdb, block.transactionData).map(BlockSnapshot(block.id(), _))
           } else None
 
           DiscardedBlock(block, Caches.toHitSource(discardedMeta), snapshot, generatorSet)

@@ -73,6 +73,19 @@ class LightNodeTest extends PropSpec with WithDomain {
     }
   }
 
+  property("light nodes can replay persisted blocks after rollback without stored transaction snapshots") {
+    val sender = TxHelpers.signer(1)
+    withDomain(settings.withoutTransactionStateSnapshots, AddrWithBalance.enoughBalances(sender)) { d =>
+      val genesis = d.lastBlockId
+      val block = d.appendBlock(TxHelpers.transfer(sender, TxHelpers.address(2), amount = 1.waves))
+      d.appendBlock()
+      val discarded = d.rollbackTo(genesis)
+      discarded.head.block.id() shouldBe block.id()
+      discarded.head.snapshot shouldBe None
+      discarded.foreach(x => d.appendBlockE(x.block, x.snapshot) should beRight)
+    }
+  }
+
   property("NODE-1143. Rollback returns discarded block snapshots only for light node") {
     val sender    = TxHelpers.signer(1)
     val recipient = TxHelpers.address(2)

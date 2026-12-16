@@ -8,6 +8,7 @@ case class DBSettings(
     storeTransactionsByAddress: Boolean,
     storeLeaseStatesByAddress: Boolean,
     storeInvokeScriptResults: Boolean,
+    storeTransactionStateSnapshots: Boolean,
     maxCacheSize: Int,
     maxRollbackDepth: Int,
     cleanupInterval: Option[Int] = None,
