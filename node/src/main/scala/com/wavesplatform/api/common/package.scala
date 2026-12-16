@@ -2,7 +2,7 @@ package com.wavesplatform.api
 
 import com.wavesplatform.account.Address
 import com.wavesplatform.common.state.ByteStr
-import com.wavesplatform.database.{BalanceDistribution, DBExt, Keys, RDB}
+import com.wavesplatform.database.{BalanceDistribution, Keys, RDB}
 import com.wavesplatform.state.{Height, StateSnapshot, TxMeta}
 import com.wavesplatform.transaction.{Asset, CreateAliasTransaction, Transaction, TransactionType}
 import monix.eval.Task
@@ -23,12 +23,12 @@ package object common {
       def loadISR(t: Transaction) =
         maybeDiff
           .flatMap { case (_, diff) => diff.scriptResults.get(t.id()) }
-          .orElse(loadInvokeScriptResult(rdb.db, rdb.invokeResultsHandle, m.height, txNum))
+          .orElse(loadInvokeScriptResult(rdb, m.height, txNum))
 
       def loadETM(t: Transaction) =
         maybeDiff
           .flatMap { case (_, diff) => diff.ethereumTransactionMeta.get(t.id()) }
-          .orElse(loadEthereumMetadata(rdb.db, rdb.apiHandle, m.height, txNum))
+          .orElse(loadEthereumMetadata(rdb, m.height, txNum))
 
       TransactionMeta.create(
         m.height,
@@ -47,7 +47,7 @@ package object common {
       overrides: Map[(Address, Asset), Long],
       asset: Asset
   ): Observable[(Address, Long)] =
-    rdb.db.resourceObservable
+    rdb.readOnlyObservable
       .flatMap { resource =>
         val cursor = after.flatMap(address => resource.get(Keys.addressId(address)))
         Observable.fromIterator(Task {
@@ -69,7 +69,7 @@ package object common {
       maybeDiff: => Option[(Height, StateSnapshot)],
       address: Address
   ): Observable[(Height, CreateAliasTransaction)] = {
-    val disabledAliases = rdb.db.get(Keys.disabledAliases)
+    val disabledAliases = rdb.get(Keys.disabledAliases)
     addressTransactions(rdb, maybeDiff, address, Some(address), Set(TransactionType.CreateAlias), None)
       .collect {
         case TransactionMeta(height, cat: CreateAliasTransaction, TxMeta.Status.Succeeded)
@@ -90,11 +90,11 @@ package object common {
       ist =>
         maybeSnapshot
           .flatMap { case (_, s) => s.scriptResults.get(ist.id()) }
-          .orElse(loadInvokeScriptResult(rdb.db, rdb.txMetaHandle, rdb.invokeResultsHandle, ist.id())),
+          .orElse(loadInvokeScriptResult(rdb, ist.id())),
       et =>
         maybeSnapshot
           .flatMap { case (_, s) => s.ethereumTransactionMeta.get(et.id()) }
-          .orElse(loadEthereumMetadata(rdb.db, rdb.txMetaHandle, rdb.apiHandle, et.id()))
+          .orElse(loadEthereumMetadata(rdb, et.id()))
     )
   }
 }

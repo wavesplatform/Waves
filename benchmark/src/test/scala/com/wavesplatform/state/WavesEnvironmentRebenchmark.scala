@@ -4,7 +4,7 @@ import java.util.concurrent.TimeUnit
 import com.wavesplatform.account.{Address, Alias}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
-import com.wavesplatform.database.{DBExt, KeyTag, Keys}
+import com.wavesplatform.database.{KeyTag, Keys}
 import com.wavesplatform.lang.v1.traits.DataType
 import com.wavesplatform.lang.v1.traits.DataType.{Boolean, ByteArray, Long}
 import com.wavesplatform.lang.v1.traits.domain.Recipient
@@ -138,7 +138,7 @@ object WavesEnvironmentRebenchmark {
   class St extends DBState {
     lazy val allAliases: Vector[Alias] = {
       val builder = Vector.newBuilder[Alias]
-      rdb.db.iterateOver(KeyTag.AddressIdOfAlias) { e =>
+      rdb.iterateOver(KeyTag.AddressIdOfAlias) { e =>
         builder += Alias.fromBytes(e.getKey.drop(2), None).explicitGet()
       }
       builder.result()
@@ -146,7 +146,7 @@ object WavesEnvironmentRebenchmark {
 
     lazy val allAssets: Vector[Array[Byte]] = {
       val builder = Vector.newBuilder[Array[Byte]]
-      rdb.db.iterateOver(KeyTag.AssetDetailsHistory) { e =>
+      rdb.iterateOver(KeyTag.AssetDetailsHistory) { e =>
         builder += e.getKey.drop(2)
       }
       builder.result()
@@ -154,7 +154,7 @@ object WavesEnvironmentRebenchmark {
 
     lazy val allAddresses: IndexedSeq[Recipient.Address] = {
       val builder = Vector.newBuilder[Recipient.Address]
-      rdb.db.iterateOver(KeyTag.AddressId) { entry =>
+      rdb.iterateOver(KeyTag.AddressId) { entry =>
         builder += Recipient.Address(ByteStr(entry.getKey.drop(2)))
       }
       builder.result()
@@ -162,7 +162,7 @@ object WavesEnvironmentRebenchmark {
 
     lazy val allTransactions: IndexedSeq[Array[Byte]] = {
       val txCountAtHeight =
-        Map.empty[Int, Int].withDefault(h => rdb.db.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
+        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
 
       1.to(environment.height.toInt, 100)
         .flatMap { h =>
@@ -170,13 +170,13 @@ object WavesEnvironmentRebenchmark {
           if (txCount == 0)
             None
           else
-            rdb.db.get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort), rdb.txHandle)).map(_._2.id().arr)
+            rdb.get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort), rdb.txHandle)).map(_._2.id().arr)
         }
     }
 
     lazy val dataEntries: IndexedSeq[(DataEntry[?], Recipient.Address)] = {
       val txCountAtHeight =
-        Map.empty[Int, Int].withDefault(h => rdb.db.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
+        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
 
       1.to(environment.height.toInt, 10)
         .flatMap { h =>
@@ -184,7 +184,7 @@ object WavesEnvironmentRebenchmark {
           if (txCount == 0)
             None
           else
-            rdb.db
+            rdb
               .get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort), rdb.txHandle))
               .collect {
                 case (meta, dataTx: DataTransaction) if meta.status == Status.Succeeded && dataTx.data.nonEmpty =>
@@ -198,7 +198,7 @@ object WavesEnvironmentRebenchmark {
 
     lazy val transferTransactions: IndexedSeq[ByteStr] = {
       val txCountAtHeight =
-        Map.empty[Int, Int].withDefault(h => rdb.db.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
+        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
 
       1.to(environment.height.toInt, 100)
         .flatMap { h =>
@@ -206,7 +206,7 @@ object WavesEnvironmentRebenchmark {
           if (txCount == 0)
             None
           else
-            rdb.db
+            rdb
               .get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort), rdb.txHandle))
               .collect { case (meta, transferTx: TransferTransaction) if meta.status == Status.Succeeded => transferTx.id() }
         }

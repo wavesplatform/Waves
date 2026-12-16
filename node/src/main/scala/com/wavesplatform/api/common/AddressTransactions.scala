@@ -7,25 +7,25 @@ import com.wavesplatform.api.common.AddressTransactions.TxByAddressIterator.Batc
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.database.RDB.CF
 import com.wavesplatform.database.protobuf.EthereumTransactionMeta
-import com.wavesplatform.database.{AddressId, DBExt, DBResource, Key, Keys, RDB, readTransactionHNSeqAndType}
+import com.wavesplatform.database.{AddressId, ReadOnlyDB, Key, Keys, RDB, readTransactionHNSeqAndType}
 import com.wavesplatform.state.{Height, InvokeScriptResult, StateSnapshot, TransactionId, TxMeta, TxNum}
 import com.wavesplatform.transaction.{Authorized, EthereumTransaction, GenesisTransaction, Transaction, TransactionType}
 import monix.eval.Task
 import monix.reactive.Observable
-import org.rocksdb.RocksDB
 
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
 object AddressTransactions {
   private def loadTransactions(
-      db: DBResource,
+      db: ReadOnlyDB,
       keys: ArrayBuffer[Key[Option[(TxMeta, Transaction)]]],
       nums: ArrayBuffer[TxNum],
       sizes: ArrayBuffer[Int],
       sender: Option[Address]
   ): Seq[(TxMeta, Transaction, TxNum)] =
-    db.multiGet(keys, sizes)
+    db.multiGetOpt(keys, sizes)
+      .view
       .zip(nums)
       .flatMap {
         case (Some((m, tx: Authorized)), txNum) if sender.forall(_ == tx.sender.toAddress)         => Some((m, tx, txNum))
@@ -35,38 +35,27 @@ object AddressTransactions {
       }
       .toSeq
 
-  private def loadInvokeScriptResult(
-      resource: DBResource,
-      txMetaHandle: CF.TxMeta.Handle,
-      invokeResultsHandle: CF.InvokeResults.Handle,
-      txId: ByteStr
-  ): Option[InvokeScriptResult] =
-    for {
-      tm           <- resource.get(Keys.transactionMetaById(TransactionId(txId), txMetaHandle))
-      scriptResult <- resource.get(Keys.invokeScriptResult(Height(tm.height), TxNum(tm.num.toShort), invokeResultsHandle))
-    } yield scriptResult
-
-  def loadInvokeScriptResult(
-      db: RocksDB,
-      txMetaHandle: CF.TxMeta.Handle,
-      invokeResultsHandle: CF.InvokeResults.Handle,
-      txId: ByteStr
-  ): Option[InvokeScriptResult] =
-    db.withResource(r => loadInvokeScriptResult(r, txMetaHandle, invokeResultsHandle, txId))
-
-  def loadInvokeScriptResult(db: RocksDB, invokeResultsHandle: CF.InvokeResults.Handle, height: Height, txNum: TxNum): Option[InvokeScriptResult] =
-    db.get(Keys.invokeScriptResult(height, txNum, invokeResultsHandle))
-
-  def loadEthereumMetadata(db: RocksDB, txMetaHandle: CF.TxMeta.Handle, apiHandle: CF.Api.Handle, txId: ByteStr): Option[EthereumTransactionMeta] =
-    db.withResource { resource =>
+  def loadInvokeScriptResult(rdb: RDB, txId: ByteStr): Option[InvokeScriptResult] =
+    rdb.readOnly { ro =>
       for {
-        tm <- resource.get(Keys.transactionMetaById(TransactionId(txId), txMetaHandle))
-        m  <- resource.get(Keys.ethereumTransactionMeta(Height(tm.height), TxNum(tm.num.toShort), apiHandle))
+        tm     <- ro.get(Keys.transactionMetaById(TransactionId(txId), rdb.txMetaHandle))
+        result <- ro.get(Keys.invokeScriptResult(Height(tm.height), TxNum(tm.num.toShort), rdb.invokeResultsHandle))
+      } yield result
+    }
+
+  def loadInvokeScriptResult(rdb: RDB, height: Height, txNum: TxNum): Option[InvokeScriptResult] =
+    rdb.get(Keys.invokeScriptResult(height, txNum, rdb.invokeResultsHandle))
+
+  def loadEthereumMetadata(rdb: RDB, txId: ByteStr): Option[EthereumTransactionMeta] =
+    rdb.readOnly { ro =>
+      for {
+        tm <- ro.get(Keys.transactionMetaById(TransactionId(txId), rdb.txMetaHandle))
+        m  <- ro.get(Keys.ethereumTransactionMeta(Height(tm.height), TxNum(tm.num.toShort), rdb.apiHandle))
       } yield m
     }
 
-  def loadEthereumMetadata(db: RocksDB, apiHandle: CF.Api.Handle, height: Height, txNum: TxNum): Option[EthereumTransactionMeta] =
-    db.get(Keys.ethereumTransactionMeta(height, txNum, apiHandle))
+  def loadEthereumMetadata(rdb: RDB, height: Height, txNum: TxNum): Option[EthereumTransactionMeta] =
+    rdb.get(Keys.ethereumTransactionMeta(height, txNum, rdb.apiHandle))
 
   def allAddressTransactions(
       rdb: RDB,
@@ -99,13 +88,13 @@ object AddressTransactions {
       types: Set[Transaction.Type],
       fromId: Option[ByteStr]
   ): Observable[(TxMeta, Transaction, TxNum)] =
-    rdb.db.resourceObservable(rdb.apiHandle).flatMap { dbResource =>
+    rdb.readOnlyObservable(rdb.apiHandle).flatMap { dbResource =>
       dbResource
         .get(Keys.addressId(subject))
         .fold(Observable.empty[(TxMeta, Transaction, TxNum)]) { addressId =>
           val (maxHeight, maxTxNum) =
             fromId
-              .flatMap(id => rdb.db.get(Keys.transactionMetaById(TransactionId(id), rdb.txMetaHandle)))
+              .flatMap(id => dbResource.get(Keys.transactionMetaById(TransactionId(id), rdb.txMetaHandle)))
               .fold[(Height, TxNum)](Height(Int.MaxValue) -> TxNum(Short.MaxValue)) { tm =>
                 Height(tm.height) -> TxNum(tm.num.toShort)
               }
@@ -136,7 +125,7 @@ object AddressTransactions {
       .collect { case (m, tx: Authorized, idx) if sender.forall(_ == tx.sender.toAddress) => (m, tx, TxNum(idx.toShort)) }
 
   private class TxByAddressIterator(
-      db: DBResource,
+      db: ReadOnlyDB,
       txHandle: CF.Tx.Handle,
       apiHandle: CF.Api.Handle,
       addressId: AddressId,
@@ -145,9 +134,9 @@ object AddressTransactions {
       sender: Option[Address],
       types: Set[Transaction.Type]
   ) extends AbstractIterator[Seq[(TxMeta, Transaction, TxNum)]] {
-    db.withSafePrefixIterator(_.seekForPrev(Keys.addressTransactionHN(addressId, maxHeight, apiHandle).keyBytes))(())
+    db.withPrefixIterator(_.seekForPrev(Keys.addressTransactionHN(addressId, maxHeight, apiHandle).keyBytes))(())
 
-    final override def computeNext(): Seq[(TxMeta, Transaction, TxNum)] = db.withSafePrefixIterator { dbIterator =>
+    final override def computeNext(): Seq[(TxMeta, Transaction, TxNum)] = db.withPrefixIterator { dbIterator =>
       val keysBuffer  = new ArrayBuffer[Key[Option[(TxMeta, Transaction)]]]()
       val numsBuffer  = new ArrayBuffer[TxNum]()
       val sizesBuffer = new ArrayBuffer[Int]()

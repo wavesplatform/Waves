@@ -2,7 +2,7 @@ package com.wavesplatform
 
 import com.google.common.primitives.Ints
 import com.wavesplatform.block.Block
-import com.wavesplatform.database.{DBExt, KeyTag, Keys, loadBlock, writeTransaction}
+import com.wavesplatform.database.{KeyTag, Keys, loadBlock, writeTransaction}
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.db.WithState.AddrWithBalance
 import com.wavesplatform.history.Domain
@@ -22,7 +22,7 @@ class ExporterSpec extends FreeSpec with WithDomain with MixedChain {
   private def storedSnapshots(d: Domain, height: Int): Seq[Array[Byte]] = {
     val records = Seq.newBuilder[Array[Byte]]
     val prefix  = KeyTag.NthTransactionStateSnapshotAtHeight.prefixBytes ++ Ints.toByteArray(height)
-    d.rdb.db.iterateOver(prefix, Some(d.rdb.txSnapshotHandle))(e => records += e.getValue)
+    d.rdb.iterateOver(prefix, Some(d.rdb.txSnapshotHandle))(e => records += e.getValue)
     records.result()
   }
 
@@ -53,7 +53,13 @@ class ExporterSpec extends FreeSpec with WithDomain with MixedChain {
       val key = Keys.transactionAt(Height(2), TxNum(0.toShort), d.rdb.txHandle)
       d.rdb.db.put(d.rdb.txHandle, key.keyBytes, writeTransaction(TxMeta(Height(2), TxMeta.Status.Succeeded, 0) -> eth))
 
-      (the[IllegalStateException] thrownBy Exporter.exportBlocks(d.rdb, d.rocksDBWriter.height, legacy = true, new ByteArrayOutputStream(), None)).getMessage should include("height 2")
+      (the[IllegalStateException] thrownBy Exporter.exportBlocks(
+        d.rdb,
+        d.rocksDBWriter.height,
+        legacy = true,
+        new ByteArrayOutputStream(),
+        None
+      )).getMessage should include("height 2")
     }
 
     "exports blocks without stored snapshots and explains why snapshot export is unavailable" in {

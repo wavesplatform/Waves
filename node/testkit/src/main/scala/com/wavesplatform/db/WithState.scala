@@ -6,7 +6,7 @@ import com.wavesplatform.block.Block
 import com.wavesplatform.block.Block.{GenesisBlockVersion, GenesisGenerationSignature, GenesisGenerator, GenesisReference}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
-import com.wavesplatform.database.{DBExt, RDB, RocksDBWriter, TestStorageFactory, loadActiveLeases}
+import com.wavesplatform.database.{RDB, RocksDBWriter, TestStorageFactory, loadActiveLeases}
 import com.wavesplatform.db.WithState.AddrWithBalance
 import com.wavesplatform.events.BlockchainUpdateTriggers
 import com.wavesplatform.features.BlockchainFeatures
@@ -54,7 +54,7 @@ trait WithState extends BeforeAndAfterAll with ClosesAfterRun with DBCacheSettin
   override protected def closeAfterRun(): Unit = TestHelpers.closeAll(() => super.closeAfterRun(), () => tempRdb.close())
 
   // In-place memtable updates can reuse a value hidden by a range tombstone in the next test.
-  private def clearState(): Unit = rdb.db.readWrite { rw =>
+  private def clearState(): Unit = rdb.readWrite { rw =>
     rdb.handles.foreach { cf =>
       rw.iterateOver(Array.emptyByteArray, Some(cf))(e => rw.delete(cf, e.getKey))
     }

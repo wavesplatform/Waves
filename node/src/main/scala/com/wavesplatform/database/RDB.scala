@@ -23,6 +23,9 @@ final class RDB private (
     new RDB(wrapped, handles, Seq.empty)
   }
 
+  private val access = new DBExt(db)
+  export access.{get, has, readOnly, readOnlyObservable, readWrite, iterateOver, iterateOverByHeight}
+
   def handle(cf: CF): cf.Handle = cf.handle(handles)
 
   val txMetaHandle: CF.TxMeta.Handle                           = handle(CF.TxMeta)

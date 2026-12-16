@@ -17,7 +17,7 @@ import com.wavesplatform.api.http.leasing.LeaseApiRoute
 import com.wavesplatform.api.http.utils.UtilsApiRoute
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.consensus.PoSSelector
-import com.wavesplatform.database.{DBExt, Keys, RDB}
+import com.wavesplatform.database.{Keys, RDB}
 import com.wavesplatform.events.{BlockchainUpdateTriggers, UtxEvent}
 import com.wavesplatform.extensions.{Context, Extension}
 import com.wavesplatform.features.EstimatorProvider.*
@@ -645,7 +645,7 @@ object Application extends ScorexLogging {
   private[wavesplatform] def loadBlockMetaAt(rdb: RDB, blockchainUpdater: CompleteBlockchainUpdater)(height: Height): Option[BlockMeta] =
     blockchainUpdater.liquidBlockMeta
       .filter(_ => blockchainUpdater.height == height.toInt)
-      .orElse(rdb.db.get(Keys.blockMetaAt(height, rdb.byHeightHandle)).flatMap(BlockMeta.fromPb))
+      .orElse(rdb.get(Keys.blockMetaAt(height, rdb.byHeightHandle)).flatMap(BlockMeta.fromPb))
       .map { blockMeta =>
         val rewardShares = BlockRewardCalculator.getSortedBlockRewardShares(height.toInt, blockMeta.header.generator.toAddress, blockchainUpdater)
         blockMeta.copy(

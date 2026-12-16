@@ -1,6 +1,6 @@
 package com.wavesplatform
 
-import com.google.common.collect.{Interners, Maps}
+import com.google.common.collect.Interners
 import com.google.common.io.ByteStreams.{newDataInput, newDataOutput}
 import com.google.common.io.{ByteArrayDataInput, ByteArrayDataOutput}
 import com.google.common.primitives.{Ints, Longs}
@@ -32,10 +32,8 @@ import sun.nio.ch.Util
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
 import java.util.Map as JMap
-import scala.annotation.tailrec
-import scala.collection.mutable.ArrayBuffer
-import scala.collection.{View, mutable}
-import scala.jdk.CollectionConverters.*
+import scala.util.Using
+import scala.collection.mutable
 
 //noinspection UnstableApiUsage
 package object database {
@@ -405,211 +403,52 @@ package object database {
         buf
       }
 
-  def getValueBuffers(bufferSizes: collection.IndexedSeq[Int]): collection.IndexedSeq[ByteBuffer] =
-    bufferSizes.map { size =>
-      val buf = Util.getTemporaryDirectBuffer(size)
-      buf.limit(buf.capacity())
-      buf
-    }
-
+  // Raw databases (including the BlockchainUpdates store) share RDB's snapshot and batch lifecycle.
   implicit class DBExt(val db: RocksDB) extends AnyVal {
-
-    def readOnly[A](f: ReadOnlyDB => A): A = withReadOptions { ro => f(new ReadOnlyDB(db, ro)) }
-
-    /** @note
-      *   Runs operations in batch, so keep in mind, that previous changes don't appear lately in f
-      */
-    def readWrite[A](f: RW => A): A = withOptions { (ro, wo) => readWriteWithOptions(ro, wo)(f) }
-
-    def readWriteWithOptions[A](readOptions: ReadOptions, writeOptions: WriteOptions)(f: RW => A): A = {
-      val batch = new WriteBatch()
-      val rw    = new RW(db, readOptions, batch)
-      try {
-        val r = f(rw)
-        rw.flush()
-        db.write(writeOptions, batch)
-        r
-      } finally batch.close()
-    }
-
-    def withOptions[A](f: (ReadOptions, WriteOptions) => A): A =
-      withReadOptions { ro =>
-        withWriteOptions { wo =>
-          f(ro, wo)
-        }
-      }
-
-    def withWriteOptions[A](f: WriteOptions => A): A = {
-      val wo = new WriteOptions()
-      try f(wo)
-      finally wo.close()
-    }
-
-    def withReadOptions[A](f: ReadOptions => A): A = {
-      val snapshot = db.getSnapshot
-      // checksum may be verification is **very** expensive, so it's explicitly disabled
-      val ro = new ReadOptions().setSnapshot(snapshot).setVerifyChecksums(false)
-      try f(ro)
-      finally {
-        ro.close()
-        db.releaseSnapshot(snapshot)
-      }
-    }
-
-    def multiGetOpt[A](readOptions: ReadOptions, keys: collection.IndexedSeq[Key[Option[A]]], valBufSize: Int): Seq[Option[A]] =
-      multiGetOpt(readOptions, keys, getKeyBuffersFromKeys(keys), getValueBuffers(keys.size, valBufSize))
-
-    def multiGetOpt[A](
-        readOptions: ReadOptions,
-        keys: collection.IndexedSeq[Key[Option[A]]],
-        valBufSizes: collection.IndexedSeq[Int]
-    ): Seq[Option[A]] =
-      multiGetOpt(readOptions, keys, getKeyBuffersFromKeys(keys), getValueBuffers(valBufSizes))
-
-    def multiGet[A](readOptions: ReadOptions, keys: ArrayBuffer[Key[A]], valBufSizes: ArrayBuffer[Int]): View[A] =
-      multiGet(readOptions, keys, getKeyBuffersFromKeys(keys), getValueBuffers(valBufSizes))
-
-    def multiGet[A](readOptions: ReadOptions, keys: ArrayBuffer[Key[A]], valBufSize: Int): View[A] =
-      multiGet(readOptions, keys, getKeyBuffersFromKeys(keys), getValueBuffers(keys.size, valBufSize))
-
-    def multiGet[A](readOptions: ReadOptions, keys: collection.IndexedSeq[Key[A]], valBufSize: Int): Seq[Option[A]] = {
-      val keyBufs = getKeyBuffersFromKeys(keys)
-      val valBufs = getValueBuffers(keys.size, valBufSize)
-
-      val cfhs = keys.map(_.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily)).asJava
-      val result = keys.view
-        .zip(db.multiGetByteBuffers(readOptions, cfhs, keyBufs.asJava, valBufs.asJava).asScala)
-        .map { case (parser, value) =>
-          if (value.status.getCode == Status.Code.Ok) {
-            val arr = new Array[Byte](value.requiredSize)
-            value.value.get(arr)
-            Util.releaseTemporaryDirectBuffer(value.value)
-            Some(parser.parse(arr))
-          } else None
-        }
-        .toSeq
-
-      keyBufs.foreach(Util.releaseTemporaryDirectBuffer)
-      result
-    }
-
-    def multiGetFlat[A](readOptions: ReadOptions, keys: ArrayBuffer[Key[Option[A]]], valBufSizes: ArrayBuffer[Int]): Seq[A] = {
-      val keyBufs = getKeyBuffersFromKeys(keys)
-      val valBufs = getValueBuffers(valBufSizes)
-
-      val cfhs = keys.map(_.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily)).asJava
-      val result = keys.view
-        .zip(db.multiGetByteBuffers(readOptions, cfhs, keyBufs.asJava, valBufs.asJava).asScala)
-        .flatMap { case (parser, value) =>
-          if (value.status.getCode == Status.Code.Ok) {
-            val arr = new Array[Byte](value.requiredSize)
-            value.value.get(arr)
-            Util.releaseTemporaryDirectBuffer(value.value)
-            parser.parse(arr)
-          } else None
-        }
-        .toSeq
-
-      keyBufs.foreach(Util.releaseTemporaryDirectBuffer)
-      result
-    }
-
-    def get[A](key: Key[A]): A = key.parse(db.get(key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily), key.keyBytes))
-    def get[A](key: Key[A], readOptions: ReadOptions): A =
-      key.parse(db.get(key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily), readOptions, key.keyBytes))
+    def get[A](key: Key[A]): A    = key.parse(db.get(key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily), key.keyBytes))
     def has(key: Key[?]): Boolean = db.get(key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily), key.keyBytes) != null
+
+    def readOnly[A](f: ReadOnlyDB => A): A = readOnly(db.getDefaultColumnFamily)(f)
+
+    def readOnly[A](iteratorCF: ColumnFamilyHandle)(f: ReadOnlyDB => A): A = {
+      val ro = new ReadOnlyDB(db, iteratorCF)
+      try f(ro)
+      finally ro.close()
+    }
+
+    def readOnlyObservable: Observable[ReadOnlyDB] = readOnlyObservable(db.getDefaultColumnFamily)
+
+    def readOnlyObservable(iteratorCF: ColumnFamilyHandle): Observable[ReadOnlyDB] =
+      Observable.resource(Task(new ReadOnlyDB(db, iteratorCF)))(ro => Task(ro.close()))
+
+    // Reads see the snapshot taken before the batch, including after a put or delete.
+    def readWrite[A](f: RW => A): A = readWrite(lowPriority = false)(f)
+
+    def readWrite[A](lowPriority: Boolean)(f: RW => A): A =
+      Using.resource(new WriteOptions()) { wo =>
+        Using.resource(new WriteBatch()) { batch =>
+          val rw = new RW(db, batch)
+          try {
+            val result = f(rw)
+            rw.flush()
+            db.write(wo.setLowPri(lowPriority), batch)
+            result
+          } finally rw.close()
+        }
+      }
 
     def iterateOver(tag: KeyTag, cfh: Option[ColumnFamilyHandle] = None)(f: DBEntry => Unit): Unit =
       iterateOver(tag.prefixBytes, cfh)(f)
 
-    def iterateOver(prefix: Array[Byte], cfh: Option[ColumnFamilyHandle])(f: DBEntry => Unit): Unit = {
-      @tailrec
-      def loop(iter: RocksIterator): Unit = {
-        if (iter.isValid && iter.key().startsWith(prefix)) {
-          f(Maps.immutableEntry(iter.key(), iter.value()))
-          iter.next()
-          loop(iter)
-        } else ()
-      }
+    def iterateOver(prefix: Array[Byte], cfh: Option[ColumnFamilyHandle])(f: DBEntry => Unit): Unit =
+      readOnly(_.iterateOver(prefix, cfh)(f))
 
-      withReadOptions { ro =>
-        val iterator = db.newIterator(cfh.getOrElse(db.getDefaultColumnFamily), ro.setTotalOrderSeek(true))
-        try {
-          iterator.seek(prefix)
-          loop(iterator)
-        } finally iterator.close()
-      }
-    }
-
-    /** Visits the values of one tag in the by-height column family, in height order, skipping the other tags of each height */
     def iterateOverByHeight(tag: KeyTag, cfh: RDB.CF.ByHeight.Handle)(f: (Height, Array[Byte]) => Unit): Unit =
       iterateOver(Array.emptyByteArray, Some(cfh)) { e =>
         val (height, keyTag) = Keys.parseByHeightKey(e.getKey)
         if (keyTag == tag.ordinal.toShort) f(height, e.getValue)
       }
 
-    def resourceObservable: Observable[DBResource] =
-      Observable.resource(Task(new DBResource(db, None)))(r => Task(r.close()))
-
-    def resourceObservable(iteratorCfHandle: ColumnFamilyHandle): Observable[DBResource] =
-      Observable.resource(Task(new DBResource(db, Some(iteratorCfHandle))))(r => Task(r.close()))
-
-    def withResource[A](f: DBResource => A): A = {
-      val resource = new DBResource(db)
-      try f(resource)
-      finally resource.close()
-    }
-
-    def withResource[A](iteratorCfHandle: ColumnFamilyHandle)(f: DBResource => A): A = {
-      val resource = new DBResource(db, Some(iteratorCfHandle))
-      try f(resource)
-      finally resource.close()
-    }
-
-    private def multiGetOpt[A](
-        readOptions: ReadOptions,
-        keys: collection.IndexedSeq[Key[Option[A]]],
-        keyBufs: collection.IndexedSeq[ByteBuffer],
-        valBufs: collection.IndexedSeq[ByteBuffer]
-    ): Seq[Option[A]] = {
-      val cfhs = keys.map(_.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily)).asJava
-      val result = keys.view
-        .zip(db.multiGetByteBuffers(readOptions, cfhs, keyBufs.asJava, valBufs.asJava).asScala)
-        .map { case (parser, value) =>
-          if (value.status.getCode == Status.Code.Ok) {
-            val arr = new Array[Byte](value.requiredSize)
-            value.value.get(arr)
-            Util.releaseTemporaryDirectBuffer(value.value)
-            parser.parse(arr)
-          } else None
-        }
-        .toSeq
-
-      keyBufs.foreach(Util.releaseTemporaryDirectBuffer)
-      result
-    }
-
-    private def multiGet[A](
-        readOptions: ReadOptions,
-        keys: ArrayBuffer[Key[A]],
-        keyBufs: collection.IndexedSeq[ByteBuffer],
-        valBufs: collection.IndexedSeq[ByteBuffer]
-    ): View[A] = {
-      val cfhs = keys.map(_.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily)).asJava
-      val result = keys.view
-        .zip(db.multiGetByteBuffers(readOptions, cfhs, keyBufs.asJava, valBufs.asJava).asScala)
-        .flatMap { case (parser, value) =>
-          if (value.status.getCode == Status.Code.Ok) {
-            val arr = new Array[Byte](value.requiredSize)
-            value.value.get(arr)
-            Util.releaseTemporaryDirectBuffer(value.value)
-            Some(parser.parse(arr))
-          } else None
-        }
-
-      keyBufs.foreach(Util.releaseTemporaryDirectBuffer)
-      result
-    }
   }
 
   /** A block read back from the database. It was validated when appended, and the rules may have tightened since: a header accepted before
@@ -678,7 +517,7 @@ package object database {
 
   def loadTransactions(height: Height, rdb: RDB): Seq[(TxMeta, Transaction)] = {
     val transactions = Seq.newBuilder[(TxMeta, Transaction)]
-    rdb.db.iterateOver(KeyTag.NthTransactionInfoAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txHandle)) { e =>
+    rdb.iterateOver(KeyTag.NthTransactionInfoAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txHandle)) { e =>
       transactions += readTransaction(height)(e.getValue)
     }
     transactions.result()
@@ -686,7 +525,7 @@ package object database {
 
   def loadTxStateSnapshots(height: Height, rdb: RDB, transactionCount: Int): Option[Seq[TransactionStateSnapshot]] = {
     val txSnapshots = Seq.newBuilder[TransactionStateSnapshot]
-    rdb.db.iterateOver(KeyTag.NthTransactionStateSnapshotAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txSnapshotHandle)) { e =>
+    rdb.iterateOver(KeyTag.NthTransactionStateSnapshotAtHeight.prefixBytes ++ height.toByteArray, Some(rdb.txSnapshotHandle)) { e =>
       txSnapshots += TransactionStateSnapshot.parseFrom(e.getValue)
     }
     val snapshots = txSnapshots.result()
@@ -698,20 +537,15 @@ package object database {
 
   def loadBlock(height: Height, rdb: RDB): Option[Block] =
     for {
-      meta <- rdb.db.get(Keys.blockMetaAt(height, rdb.byHeightHandle))
+      meta <- rdb.get(Keys.blockMetaAt(height, rdb.byHeightHandle))
     } yield createBlock(PBBlocks.vanilla(meta.getHeader), meta.signature.toByteStr, loadTransactions(height, rdb).map(_._2))
 
-  def fromHistory[A](resource: DBResource, historyKey: Key[Seq[Height]], valueKey: Height => Key[A]): Option[A] =
-    for {
-      h <- resource.get(historyKey).headOption
-    } yield resource.get(valueKey(h))
-
-  def loadAssetDescription(resource: DBResource, asset: IssuedAsset): Option[AssetDescription] =
+  def loadAssetDescription(resource: ReadOnlyDB, asset: IssuedAsset): Option[AssetDescription] =
     for {
       pbStaticInfo       <- resource.get(Keys.assetStaticInfo(asset))
-      (info, volumeInfo) <- fromHistory(resource, Keys.assetDetailsHistory(asset), Keys.assetDetails(asset))
-      sponsorship = fromHistory(resource, Keys.sponsorshipHistory(asset), Keys.sponsorship(asset)).fold(0L)(_.minFee)
-      script      = fromHistory(resource, Keys.assetScriptHistory(asset), Keys.assetScript(asset)).flatten
+      (info, volumeInfo) <- resource.fromHistory(Keys.assetDetailsHistory(asset), Keys.assetDetails(asset))
+      sponsorship = resource.fromHistory(Keys.sponsorshipHistory(asset), Keys.sponsorship(asset)).fold(0L)(_.minFee)
+      script      = resource.fromHistory(Keys.assetScriptHistory(asset), Keys.assetScript(asset)).flatten
     } yield AssetDescription(
       TransactionId(pbStaticInfo.sourceId.toByteStr),
       PublicKey(pbStaticInfo.issuerPublicKey.toByteStr),
@@ -728,7 +562,7 @@ package object database {
       Height(pbStaticInfo.height)
     )
 
-  def loadActiveLeases(rdb: RDB, fromHeight: Height, toHeight: Height): Map[ByteStr, LeaseDetails] = rdb.db.withResource { r =>
+  def loadActiveLeases(rdb: RDB, fromHeight: Height, toHeight: Height): Map[ByteStr, LeaseDetails] = rdb.readOnly { r =>
     (for {
       id         <- loadLeaseIds(r, fromHeight, toHeight, includeCancelled = false)
       newDetails <- loadLease(r, id)
@@ -736,30 +570,22 @@ package object database {
     } yield (id, newDetails)).toMap
   }
 
-  def loadLease(resource: DBResource, id: ByteStr): Option[LeaseDetails] =
-    fromHistory(resource, Keys.leaseDetailsHistory(id), Keys.leaseDetails(id)).flatten
+  def loadLease(resource: ReadOnlyDB, id: ByteStr): Option[LeaseDetails] =
+    resource.fromHistory(Keys.leaseDetailsHistory(id), Keys.leaseDetails(id)).flatten
 
-  def loadLeaseIds(resource: DBResource, fromHeight: Height, toHeight: Height, includeCancelled: Boolean): Set[ByteStr] = {
+  def loadLeaseIds(resource: ReadOnlyDB, fromHeight: Height, toHeight: Height, includeCancelled: Boolean): Set[ByteStr] = {
     val leaseIds = mutable.Set.empty[ByteStr]
-    val iterator = resource.fullIterator
-
-    @inline
-    def keyInRange(): Boolean = {
-      val actualKey = iterator.key()
-      actualKey.startsWith(KeyTag.LeaseDetails.prefixBytes) && Height(Ints.fromByteArray(actualKey.slice(2, 6))) <= toHeight
+    val prefix   = KeyTag.LeaseDetails.prefixBytes
+    resource.iterateOverWithSeek(prefix, prefix ++ fromHeight.toByteArray) { entry =>
+      val key     = entry.getKey
+      val inRange = Height(Ints.fromByteArray(key.slice(2, 6))) <= toHeight
+      if (inRange) {
+        val leaseId = ByteStr(key.drop(6))
+        if (includeCancelled || readLeaseDetails(entry.getValue).isActive) leaseIds += leaseId
+        else leaseIds -= leaseId
+      }
+      inRange
     }
-
-    iterator.seek(KeyTag.LeaseDetails.prefixBytes ++ fromHeight.toByteArray)
-    while (iterator.isValid && keyInRange()) {
-      val leaseId = ByteStr(iterator.key().drop(6))
-      if (includeCancelled || readLeaseDetails(iterator.value()).isActive)
-        leaseIds += leaseId
-      else
-        leaseIds -= leaseId
-
-      iterator.next()
-    }
-
     leaseIds.toSet
   }
 

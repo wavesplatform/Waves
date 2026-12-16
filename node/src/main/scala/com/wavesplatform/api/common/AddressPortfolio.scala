@@ -6,7 +6,7 @@ import com.wavesplatform.account.Address
 import com.wavesplatform.api.common.NFTIterator.BatchSize
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.crypto
-import com.wavesplatform.database.{AddressId, CurrentBalance, DBResource, Key, KeyTag, Keys, readCurrentBalance}
+import com.wavesplatform.database.{AddressId, CurrentBalance, ReadOnlyDB, Key, KeyTag, Keys, readCurrentBalance}
 import com.wavesplatform.state.{AssetDescription, StateSnapshot}
 import com.wavesplatform.transaction.Asset
 import com.wavesplatform.transaction.Asset.IssuedAsset
@@ -16,10 +16,10 @@ import scala.collection.immutable.VectorMap
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
-class NFTIterator(addressId: AddressId, maybeAfter: Option[IssuedAsset], resource: DBResource) extends AbstractIterator[Seq[(IssuedAsset, Long)]] {
+class NFTIterator(addressId: AddressId, maybeAfter: Option[IssuedAsset], resource: ReadOnlyDB) extends AbstractIterator[Seq[(IssuedAsset, Long)]] {
   private val prefixBytes: Array[Byte] = KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray
 
-  resource.withSafePrefixIterator { dbIterator =>
+  resource.withPrefixIterator { dbIterator =>
     dbIterator.seek(prefixBytes)
 
     for (after <- maybeAfter) {
@@ -35,7 +35,7 @@ class NFTIterator(addressId: AddressId, maybeAfter: Option[IssuedAsset], resourc
   }(())
 
   override def computeNext(): Seq[(IssuedAsset, Long)] =
-    resource.withSafePrefixIterator { dbIterator =>
+    resource.withPrefixIterator { dbIterator =>
       val keysBuffer   = new ArrayBuffer[Key[CurrentBalance]]()
       val assetsBuffer = new ArrayBuffer[IssuedAsset]()
       while (dbIterator.isValid && keysBuffer.length < BatchSize) {
@@ -48,7 +48,7 @@ class NFTIterator(addressId: AddressId, maybeAfter: Option[IssuedAsset], resourc
         resource
           .multiGet(keysBuffer, 16)
           .zip(assetsBuffer)
-          .map { case (curBalance, asset) =>
+          .collect { case (Some(curBalance), asset) =>
             asset -> curBalance.balance
           }
           .toSeq
@@ -60,13 +60,13 @@ object NFTIterator {
   val BatchSize = 1000
 }
 
-class AssetBalanceIterator(addressId: AddressId, resource: DBResource) extends AbstractIterator[Seq[(IssuedAsset, Long)]] {
+class AssetBalanceIterator(addressId: AddressId, resource: ReadOnlyDB) extends AbstractIterator[Seq[(IssuedAsset, Long)]] {
   private val prefixBytes: Array[Byte] = KeyTag.AssetBalance.prefixBytes ++ addressId.toByteArray
 
-  resource.withSafePrefixIterator(_.seek(prefixBytes))(())
+  resource.withPrefixIterator(_.seek(prefixBytes))(())
 
   override def computeNext(): Seq[(IssuedAsset, Long)] =
-    resource.withSafePrefixIterator { dbIterator =>
+    resource.withPrefixIterator { dbIterator =>
       if (dbIterator.isValid) {
         val assetId = IssuedAsset(ByteStr(dbIterator.key().takeRight(crypto.DigestLength)))
         val balance = readCurrentBalance(dbIterator.value()).balance
@@ -76,14 +76,14 @@ class AssetBalanceIterator(addressId: AddressId, resource: DBResource) extends A
     }(endOfData())
 }
 
-class WavesBalanceIterator(addressId: AddressId, resource: DBResource) extends AbstractIterator[(Int, Long)] {
+class WavesBalanceIterator(addressId: AddressId, resource: ReadOnlyDB) extends AbstractIterator[(Int, Long)] {
   private val prefixBytes: Array[Byte] = KeyTag.WavesBalanceHistory.prefixBytes ++ addressId.toByteArray
   private val lastHeight: Int          = resource.get(Keys.wavesBalance(addressId)).height.toInt
 
-  resource.withSafePrefixIterator(_.seekForPrev(prefixBytes ++ Ints.toByteArray(lastHeight)))(())
+  resource.withPrefixIterator(_.seekForPrev(prefixBytes ++ Ints.toByteArray(lastHeight)))(())
 
   override def computeNext(): (Int, Long) =
-    resource.withSafePrefixIterator { dbIterator =>
+    resource.withPrefixIterator { dbIterator =>
       if (dbIterator.isValid) {
         val h       = ByteBuffer.wrap(dbIterator.key().drop(prefixBytes.length)).getInt
         val balance = ByteBuffer.wrap(dbIterator.value()).getLong
@@ -119,7 +119,7 @@ class BalanceIterator(
 
 object AddressPortfolio {
   def nftIterator(
-      resource: DBResource,
+      resource: ReadOnlyDB,
       address: Address,
       snapshot: StateSnapshot,
       maybeAfter: Option[IssuedAsset],
@@ -141,7 +141,7 @@ object AddressPortfolio {
       }
 
   def assetBalanceIterator(
-      resource: DBResource,
+      resource: ReadOnlyDB,
       address: Address,
       snapshot: StateSnapshot,
       includeAsset: IssuedAsset => Boolean

@@ -3,13 +3,13 @@ package com.wavesplatform.database
 import com.wavesplatform.metrics.RocksDBStats
 import com.wavesplatform.metrics.RocksDBStats.DbHistogramExt
 import com.wavesplatform.state.Height
-import org.rocksdb.{ColumnFamilyHandle, ReadOptions, RocksDB, WriteBatch}
+import org.rocksdb.{ColumnFamilyHandle, RocksDB, WriteBatch}
 
 import java.util.Arrays
 import scala.collection.mutable.ArrayBuffer
 
 // Writes reach the batch only on flush(), so only readWrite, which flushes before writing the batch, creates one.
-class RW private[database] (db: RocksDB, readOptions: ReadOptions, batch: WriteBatch) extends ReadOnlyDB(db, readOptions) {
+class RW private[database] (db: RocksDB, batch: WriteBatch) extends ReadOnlyDB(db, db.getDefaultColumnFamily) {
   import RW.*
 
   private val ops            = ArrayBuffer.empty[Op]
@@ -65,7 +65,6 @@ class RW private[database] (db: RocksDB, readOptions: ReadOptions, batch: WriteB
     hasRangeDelete = false
   }
 
-  private def cf(key: Key[?]): ColumnFamilyHandle = key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily)
 }
 
 object RW {

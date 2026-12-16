@@ -3,7 +3,7 @@ package com.wavesplatform.history
 import com.wavesplatform.block.{Block, MicroBlock}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.database
-import com.wavesplatform.database.{DBExt, Keys, RDB}
+import com.wavesplatform.database.{Keys, RDB}
 import com.wavesplatform.protobuf.PBSnapshots
 import com.wavesplatform.protobuf.snapshot.TransactionStateSnapshot
 import com.wavesplatform.state.{Blockchain, Height, StateSnapshot}
@@ -49,7 +49,7 @@ object History {
             for {
               h <- blockchain.heightOf(id)
               height = Height(h)
-              meta      <- rdb.db.get(Keys.blockMetaAt(height, rdb.byHeightHandle))
+              meta      <- rdb.get(Keys.blockMetaAt(height, rdb.byHeightHandle))
               snapshots <- database.loadTxStateSnapshots(height, rdb, meta.transactionCount)
             } yield snapshots
           }

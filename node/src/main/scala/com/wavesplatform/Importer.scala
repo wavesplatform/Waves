@@ -10,7 +10,7 @@ import com.wavesplatform.block.{Block, BlockHeader}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.consensus.{CachedVrf, PoSSelector}
-import com.wavesplatform.database.{DBExt, KeyTag, RDB}
+import com.wavesplatform.database.{KeyTag, RDB}
 import com.wavesplatform.events.{BlockchainUpdateTriggers, UtxEvent}
 import com.wavesplatform.extensions.{Context, Extension}
 import com.wavesplatform.features.BlockchainFeatures
@@ -474,7 +474,7 @@ object Importer extends ScorexLogging {
       lazy val blocksFileOffset = importOptions.format match {
         case Formats.Binary =>
           var blocksOffset = 0L
-          rdb.db.iterateOverByHeight(KeyTag.BlockInfoAtHeight, rdb.byHeightHandle) { (height, value) =>
+          rdb.iterateOverByHeight(KeyTag.BlockInfoAtHeight, rdb.byHeightHandle) { (height, value) =>
             if (height.toInt > 1) { // Skip genesis
               val meta = com.wavesplatform.database.readBlockMeta(value)
               blocksOffset += meta.size + 4

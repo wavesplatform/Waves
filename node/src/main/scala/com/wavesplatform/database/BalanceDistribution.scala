@@ -5,19 +5,18 @@ import com.wavesplatform.account.Address
 import com.wavesplatform.transaction.Asset
 
 object BalanceDistribution {
-  def iterator(rdb: RDB, resource: DBResource, asset: Asset, height: Int, after: Option[AddressId]): Iterator[(Address, Long)] = {
+  def iterator(rdb: RDB, resource: ReadOnlyDB, asset: Asset, height: Int, after: Option[AddressId]): Iterator[(Address, Long)] = {
     val prefix = asset match {
       case a: Asset.IssuedAsset => KeyTag.AssetHolder.prefixBytes ++ a.id.arr
       case Asset.Waves          => KeyTag.WavesBalanceHistory.prefixBytes
     }
-    val iter = resource.fullIterator
-    iter.seek(prefix ++ after.fold(Array.emptyByteArray)(id => Longs.toByteArray(id.toLong + 1)))
+    resource.withFullIterator(_.seek(prefix ++ after.fold(Array.emptyByteArray)(id => Longs.toByteArray(id.toLong + 1))))(())
 
     new Iterator[(Address, Long)] {
-      override def hasNext: Boolean = iter.isValid && iter.key().startsWith(prefix)
+      override def hasNext: Boolean = resource.withFullIterator(iter => iter.isValid && iter.key().startsWith(prefix))(false)
 
-      override def next(): (Address, Long) = {
-        if (!hasNext) throw new NoSuchElementException("end of balance distribution")
+      override def next(): (Address, Long) = resource.withFullIterator { iter =>
+        if (!iter.isValid || !iter.key().startsWith(prefix)) throw new NoSuchElementException("end of balance distribution")
         val key = iter.key()
         val aid = AddressId.fromByteArray(key.slice(prefix.length, prefix.length + Longs.BYTES))
         val balance = asset match {
@@ -35,7 +34,7 @@ object BalanceDistribution {
             amount
         }
         resource.get(Keys.idToAddress(aid)) -> balance
-      }
+      }(throw new NoSuchElementException("closed balance distribution"))
     }
   }
 }

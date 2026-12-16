@@ -4,7 +4,7 @@ import com.wavesplatform.api.common.CommonBlocksApi
 import com.wavesplatform.api.grpc.*
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.Base58
-import com.wavesplatform.database.{DBExt, DBResource}
+import com.wavesplatform.database.{DBExt, ReadOnlyDB}
 import com.wavesplatform.events.protobuf.BlockchainUpdated as PBBlockchainUpdated
 import com.wavesplatform.events.protobuf.BlockchainUpdated.Append.Body
 import com.wavesplatform.protobuf.*
@@ -15,35 +15,33 @@ import monix.reactive.Observable
 import org.rocksdb.RocksDB
 
 import scala.collection.mutable.ArrayBuffer
-import scala.util.{Failure, Success, Try}
 
 class Loader(db: RocksDB, blocksApi: CommonBlocksApi, target: Option[(Int, ByteStr)], streamId: String) extends ScorexLogging {
-  private def loadBatch(res: DBResource, fromHeight: Height): Try[Seq[PBBlockchainUpdated]] = Try {
-    res.fullIterator.seek(fromHeight.toByteArray)
-    val buffer = ArrayBuffer[PBBlockchainUpdated]()
+  private def loadBatch(fromHeight: Height): Seq[PBBlockchainUpdated] = db.readOnly { res =>
+    res.withFullIterator { iter =>
+      iter.seek(fromHeight.toByteArray)
+      val buffer = ArrayBuffer[PBBlockchainUpdated]()
 
-    while (res.fullIterator.isValid && buffer.size < 100 && target.forall { case (h, _) => fromHeight + buffer.size <= Height(h) }) {
-      buffer.append(Loader.parseUpdate(res.fullIterator.value(), blocksApi, fromHeight + buffer.size))
-      res.fullIterator.next()
-    }
+      while (iter.isValid && buffer.size < 100 && target.forall { case (h, _) => fromHeight + buffer.size <= Height(h) }) {
+        buffer.append(Loader.parseUpdate(iter.value(), blocksApi, fromHeight + buffer.size))
+        iter.next()
+      }
 
-    for ((h, id) <- target if h == fromHeight.toInt + buffer.size - 1; u <- buffer.lastOption) {
-      require(
-        u.id.toByteArray.sameElements(id.arr),
-        s"Stored update ${Base58.encode(u.id.toByteArray)} at ${u.height} does not match target $id at $h"
-      )
-    }
+      for ((h, id) <- target if h == fromHeight.toInt + buffer.size - 1; u <- buffer.lastOption) {
+        require(
+          u.id.toByteArray.sameElements(id.arr),
+          s"Stored update ${Base58.encode(u.id.toByteArray)} at ${u.height} does not match target $id at $h"
+        )
+      }
 
-    buffer.toSeq
+      buffer.toSeq
+    }(Seq.empty)
   }
 
-  private def streamFrom(fromHeight: Height): Observable[PBBlockchainUpdated] = db.resourceObservable.flatMap { res =>
-    loadBatch(res, fromHeight) match {
-      case Success(nextBatch) =>
-        if (nextBatch.isEmpty) Observable.empty[PBBlockchainUpdated]
-        else Observable.fromIterable(nextBatch) ++ streamFrom(fromHeight + nextBatch.size)
-      case Failure(exception) => Observable.raiseError(exception)
-    }
+  private def streamFrom(fromHeight: Height): Observable[PBBlockchainUpdated] = Observable.defer {
+    val nextBatch = loadBatch(fromHeight)
+    if (nextBatch.isEmpty) Observable.empty
+    else Observable.fromIterable(nextBatch) ++ streamFrom(fromHeight + nextBatch.size)
   }
 
   def loadUpdates(fromHeight: Height): Observable[PBBlockchainUpdated] = {
@@ -68,7 +66,7 @@ object Loader {
         )
       )
 
-  def loadUpdate(res: DBResource, blocksApi: CommonBlocksApi, height: Height): PBBlockchainUpdated =
+  def loadUpdate(res: ReadOnlyDB, blocksApi: CommonBlocksApi, height: Height): PBBlockchainUpdated =
     parseUpdate(res.get(Repo.keyForHeight(height)), blocksApi, height)
 
 }

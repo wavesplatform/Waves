@@ -34,34 +34,34 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       val issue = TxHelpers.issue(amount = 100, decimals = 8)
       d.appendBlock(issue)
       def order(side: OrderType) = TxHelpers.order(side, issue.asset, Waves, amount = 5, price = 1.waves, fee = 5)
-      val buy = order(OrderType.BUY)
-      val sell = order(OrderType.SELL)
-      def fill = TxHelpers.exchange(buy, sell, price = 1.waves)
-      val current = Keys.filledVolumeAndFee(buy.id())
-      def archive(h: Int) = Keys.previousOrderFill(buy.id(), H(h), d.rdb.orderFillHistoryHandle)
+      val buy                    = order(OrderType.BUY)
+      val sell                   = order(OrderType.SELL)
+      def fill                   = TxHelpers.exchange(buy, sell, price = 1.waves)
+      val current                = Keys.filledVolumeAndFee(buy.id())
+      def archive(h: Int)        = Keys.previousOrderFill(buy.id(), H(h), d.rdb.orderFillHistoryHandle)
 
       d.appendBlock(fill, fill)
       d.appendBlock(fill)
-      d.rdb.db.get(current) shouldBe CurrentVolumeAndFee(2, 2, H(3), H(0))
-      d.rdb.db.get(archive(3)) shouldBe None
+      d.rdb.get(current) shouldBe CurrentVolumeAndFee(2, 2, H(3), H(0))
+      d.rdb.get(archive(3)) shouldBe None
       d.appendBlock(fill)
       d.appendBlock()
-      d.rdb.db.get(archive(4)) shouldBe Some(VolumeAndFeeNode(2, 2, H(0)))
-      d.rdb.db.get(archive(5)) shouldBe Some(VolumeAndFeeNode(3, 3, H(3)))
+      d.rdb.get(archive(4)) shouldBe Some(VolumeAndFeeNode(2, 2, H(0)))
+      d.rdb.get(archive(5)) shouldBe Some(VolumeAndFeeNode(3, 3, H(3)))
       d.rollbackTo(3)
-      d.rdb.db.get(current) shouldBe CurrentVolumeAndFee(2, 2, H(3), H(0))
-      d.rdb.db.get(archive(4)) shouldBe None
-      d.rdb.db.get(archive(5)) shouldBe None
+      d.rdb.get(current) shouldBe CurrentVolumeAndFee(2, 2, H(3), H(0))
+      d.rdb.get(archive(4)) shouldBe None
+      d.rdb.get(archive(5)) shouldBe None
       d.rollbackTo(2)
-      d.rdb.db.has(current) shouldBe false
+      d.rdb.has(current) shouldBe false
     }
 
   "historical distribution includes former holders and rollback removes new holders" in
     withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
       import monix.execution.Scheduler.Implicits.global
-      val issuer = TxHelpers.defaultSigner.toAddress
+      val issuer    = TxHelpers.defaultSigner.toAddress
       val recipient = TxHelpers.secondAddress
-      val issue = TxHelpers.issue(amount = 100)
+      val issue     = TxHelpers.issue(amount = 100)
       d.appendBlock(issue)
       d.appendBlock(TxHelpers.transfer(amount = 40, asset = issue.asset))
       d.appendBlock(TxHelpers.transfer(amount = 60, asset = issue.asset))
@@ -74,14 +74,14 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       distribution(3, Some(issuer)) shouldBe Map(recipient -> 40L)
       distribution(4) shouldBe Map(recipient -> 100L)
       val aid = getAddressId(d, recipient)
-      d.rdb.db.has(Keys.assetHolder(issue.asset, aid)) shouldBe true
-      d.rdb.db.withResource { resource =>
+      d.rdb.has(Keys.assetHolder(issue.asset, aid)) shouldBe true
+      d.rdb.readOnly { resource =>
         val beforeRollback = BalanceDistribution.iterator(d.rdb, resource, issue.asset, 3, None)
         d.rollbackTo(2)
         beforeRollback.toMap shouldBe Map(issuer -> 60L, recipient -> 40L)
       }
-      d.rdb.db.has(Keys.assetHolder(issue.asset, aid)) shouldBe false
-      d.rdb.db.has(Keys.assetBalanceAt(aid, issue.asset, H(3), d.rdb.assetBalanceHistoryHandle)) shouldBe false
+      d.rdb.has(Keys.assetHolder(issue.asset, aid)) shouldBe false
+      d.rdb.has(Keys.assetBalanceAt(aid, issue.asset, H(3), d.rdb.assetBalanceHistoryHandle)) shouldBe false
       distribution(2) shouldBe Map(issuer -> 100L)
     }
 
@@ -89,18 +89,18 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
     withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
       import com.wavesplatform.state.IntegerDataEntry
       import monix.execution.Scheduler.Implicits.global
-      val signer = TxHelpers.defaultSigner
-      val address = signer.toAddress
+      val signer         = TxHelpers.defaultSigner
+      val address        = signer.toAddress
       def write(n: Long) = TxHelpers.data(signer, Seq(IntegerDataEntry("counter", n)))
       d.appendBlock(write(1))
       d.appendBlock(write(2))
       d.appendBlock()
       val key = Keys.data(getAddressId(d, address), "counter", d.rdb.dataCurrentHandle)
       d.rdb.db.get(key.keyBytes) shouldBe null
-      d.rdb.db.get(key).entry shouldBe IntegerDataEntry("counter", 2)
+      d.rdb.get(key).entry shouldBe IntegerDataEntry("counter", 2)
       d.rollbackTo(2)
       d.rocksDBWriter.hasData(address) shouldBe true
-      d.rdb.db.get(key).entry shouldBe IntegerDataEntry("counter", 1)
+      d.rdb.get(key).entry shouldBe IntegerDataEntry("counter", 1)
       d.accountsApi.dataStream(address, None).toListL.runSyncUnsafe() shouldBe List(IntegerDataEntry("counter", 1))
     }
 
@@ -200,7 +200,12 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
     d.blockchain.hasAccountScript(scriptOwner.toAddress) shouldBe true
 
     // removing account script
-    d.appendBlock(SetScriptTransaction.create(1.toByte, scriptOwner.publicKey, None, 0.014.waves, ntpNow, Proofs.empty).map(_.signWith(scriptOwner.privateKey)).explicitGet())
+    d.appendBlock(
+      SetScriptTransaction
+        .create(1.toByte, scriptOwner.publicKey, None, 0.014.waves, ntpNow, Proofs.empty)
+        .map(_.signWith(scriptOwner.privateKey))
+        .explicitGet()
+    )
     d.blockchain.hasAccountScript(scriptOwner.toAddress) shouldBe false
 
     d.appendBlock()
@@ -335,7 +340,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       (3 to 10).foreach(_ => d.appendBlock())
       d.blockchain.height shouldBe 10
 
-      d.rdb.db.get(Keys.lastCleanupHeight) shouldBe H(0)
+      d.rdb.get(Keys.lastCleanupHeight) shouldBe H(0)
       withClue("All data exists: ") {
         checkHistoricalDataOnlySinceHeight(d, allAddresses, 1)
       }
@@ -348,7 +353,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       (3 to 11).foreach(_ => d.appendBlock())
       d.blockchain.height shouldBe 11
 
-      d.rdb.db.get(Keys.lastCleanupHeight) shouldBe H(4)
+      d.rdb.get(Keys.lastCleanupHeight) shouldBe H(4)
       withClue("No data before: ") {
         checkHistoricalDataOnlySinceHeight(d, userAddresses, 2)
         checkHistoricalDataOnlySinceHeight(d, minerAddresses, 4) // Updated on each height
@@ -370,7 +375,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       (5 to 11).foreach(_ => d.appendBlock())
       d.blockchain.height shouldBe 11
 
-      d.rdb.db.get(Keys.lastCleanupHeight) shouldBe H(4)
+      d.rdb.get(Keys.lastCleanupHeight) shouldBe H(4)
       withClue("No data before: ") {
         checkHistoricalDataOnlySinceHeight(d, allAddresses, 4)
       }
@@ -383,15 +388,15 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
         d.appendBlock(transferAssetTx, dataTx)
         d.appendBlock(transferAssetTx, dataTx)
         (6 to 11).foreach(_ => d.appendBlock())
-        d.rdb.db.get(Keys.lastCleanupHeight) shouldBe H(4)
+        d.rdb.get(Keys.lastCleanupHeight) shouldBe H(4)
         Explorer.checkDataHistory(d.rdb)(message => fail(message))
         Explorer.checkAssetBalanceHistory(d.rdb)(message => fail(message))
 
-        d.rdb.db.readWrite { rw =>
+        d.rdb.readWrite { rw =>
           rw.delete(Keys.dataAt(getAddressId(d, bobAddress), dataKey, d.rdb.dataHistoryHandle)(H(4)))
           rw.delete(Keys.assetBalanceAt(getAddressId(d, aliceAddress), issueTx.asset, H(4), d.rdb.assetBalanceHistoryHandle))
         }
-        val dataWarnings = Seq.newBuilder[String]
+        val dataWarnings  = Seq.newBuilder[String]
         val assetWarnings = Seq.newBuilder[String]
         Explorer.checkDataHistory(d.rdb)(dataWarnings += _)
         Explorer.checkAssetBalanceHistory(d.rdb)(assetWarnings += _)
@@ -422,7 +427,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       (7 to 15).foreach(_ => d.appendBlock())
       d.blockchain.height shouldBe 15
 
-      d.rdb.db.get(Keys.lastCleanupHeight) shouldBe H(8)
+      d.rdb.get(Keys.lastCleanupHeight) shouldBe H(8)
       withClue("No data before: ") {
         checkHistoricalDataOnlySinceHeight(d, userAddresses, 6)
         checkHistoricalDataOnlySinceHeight(d, minerAddresses, 8) // Updated on each height
@@ -534,7 +539,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
           case KeyTag.DataHistory         => Some(d.rdb.dataHistoryHandle)
           case _                          => None
         }
-        d.rdb.db.iterateOver(keyTag, cf) { e =>
+        d.rdb.iterateOver(keyTag, cf) { e =>
           val (affectedHeight, affectedAddressIds) = getHeightAndAddressIds(keyTag, e)
           if (affectedAddressIds.exists(addressIds.contains)) {
             withClue(s"$addresses: ") {
@@ -576,7 +581,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
   }
 
   private def getAddressId(d: Domain, address: Address): AddressId =
-    d.rdb.db.get(Keys.addressId(address)).getOrElse(throw new RuntimeException(s"Can't find address id for $address"))
+    d.rdb.get(Keys.addressId(address)).getOrElse(throw new RuntimeException(s"Can't find address id for $address"))
 
   private def withGlobalIterator(rdb: RDB)(f: RocksIterator => Unit): Unit = {
     Using(new ReadOptions().setTotalOrderSeek(true)) { ro =>

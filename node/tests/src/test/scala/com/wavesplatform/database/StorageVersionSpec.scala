@@ -44,14 +44,14 @@ class StorageVersionSpec extends FreeSpec with DBCacheSettings {
     withOldLayout(path)(db => db.put(Keys.version.keyBytes, Keys.version.encode(4)))
     val settings = dbSettings.copy(directory = path.toString, cleanupInterval = None)
     Using.resource(RDB.openForImport(settings, hasExtensions = false)) { rdb =>
-      rdb.db.get(Keys.version) shouldBe 4
+      rdb.get(Keys.version) shouldBe 4
       RDB.initializeVersion(rdb.db)
-      rdb.db.get(Keys.version) shouldBe RDB.StorageVersion
-      rdb.db.readWrite(_.put(Keys.height, Height(1)))
+      rdb.get(Keys.version) shouldBe RDB.StorageVersion
+      rdb.readWrite(_.put(Keys.height, Height(1)))
     }
     Using.resource(RDB.open(settings)) { rdb =>
-      rdb.db.get(Keys.version) shouldBe RDB.StorageVersion
-      rdb.db.get(Keys.height) shouldBe Height(1)
+      rdb.get(Keys.version) shouldBe RDB.StorageVersion
+      rdb.get(Keys.height) shouldBe Height(1)
     }
   }
 }

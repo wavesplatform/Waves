@@ -5,7 +5,7 @@ import com.wavesplatform.account.{Address, Alias}
 import com.wavesplatform.api.common.AddressPortfolio.{assetBalanceIterator, nftIterator}
 import com.wavesplatform.api.common.lease.AddressLeaseInfo
 import com.wavesplatform.common.state.ByteStr
-import com.wavesplatform.database.{AddressId, DBExt, DBResource, KeyTag, Keys, RDB, readCurrentData}
+import com.wavesplatform.database.{AddressId, ReadOnlyDB, KeyTag, Keys, RDB, readCurrentData}
 import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.state.{AccountScriptInfo, AssetDescription, Blockchain, DataEntry, SnapshotBlockchain}
@@ -88,13 +88,13 @@ object CommonAccountsApi {
       def includeNft(assetId: IssuedAsset): Boolean =
         featureNotActivated || !compBlockchain.assetDescription(assetId).exists(_.nft)
 
-      rdb.db.resourceObservable.flatMap { resource =>
+      rdb.readOnlyObservable.flatMap { resource =>
         Observable.fromIterator(Task(assetBalanceIterator(resource, address, compBlockchain.snapshot, includeNft)))
       }
     }
 
     override def nftList(address: Address, after: Option[IssuedAsset]): Observable[Seq[(IssuedAsset, AssetDescription)]] = {
-      rdb.db.resourceObservable(rdb.apiHandle).flatMap { resource =>
+      rdb.readOnlyObservable(rdb.apiHandle).flatMap { resource =>
         Observable
           .fromIterator(Task(nftIterator(resource, address, compositeBlockchain().snapshot, after, blockchain.assetDescription)))
       }
@@ -111,7 +111,7 @@ object CommonAccountsApi {
         .get(address)
         .fold(Array.empty[DataEntry[?]])(_.filter { case (k, _) => pattern.forall(_.matcher(k).matches()) }.values.toArray.sortBy(_.key))
 
-      rdb.db.resourceObservable(rdb.dataCurrentHandle).flatMap { dbResource =>
+      rdb.readOnlyObservable(rdb.dataCurrentHandle).flatMap { dbResource =>
         dbResource
           .get(Keys.addressId(address))
           .fold(Observable.fromIterable(entriesFromDiff)) { addressId =>
@@ -134,7 +134,7 @@ object CommonAccountsApi {
   }
 
   private class AddressDataIterator(
-      db: DBResource,
+      db: ReadOnlyDB,
       addressId: AddressId,
       entriesFromDiff: Array[DataEntry[?]],
       pattern: Option[Pattern]
@@ -143,7 +143,7 @@ object CommonAccountsApi {
 
     private val length: Int = entriesFromDiff.length
 
-    db.withSafePrefixIterator(_.seek(prefix))(())
+    db.withPrefixIterator(_.seek(prefix))(())
 
     private var nextIndex                         = 0
     private var nextDbEntry: Option[DataEntry[?]] = None
@@ -192,6 +192,6 @@ object CommonAccountsApi {
       }
 
     override def computeNext(): DataEntry[?] =
-      db.withSafePrefixIterator(doComputeNext)(endOfData())
+      db.withPrefixIterator(doComputeNext)(endOfData())
   }
 }
