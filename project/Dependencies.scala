@@ -7,7 +7,7 @@ object Dependencies {
 
   private def jlineModule(module: String) = "org.jline" % s"jline-$module" % "4.7.0"
 
-  val gProtoVersion = "4.36.2"
+  val gProtoVersion = "4.37.0"
   val gProto        = "com.google.protobuf" % "protobuf-java" % Dependencies.gProtoVersion
   val overrides = Def.setting(
     Seq(
