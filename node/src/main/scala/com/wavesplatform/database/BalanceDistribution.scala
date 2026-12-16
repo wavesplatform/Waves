@@ -5,7 +5,7 @@ import com.wavesplatform.account.Address
 import com.wavesplatform.transaction.Asset
 
 object BalanceDistribution {
-  def iterator(rdb: RDB, resource: ReadOnlyDB, asset: Asset, height: Int, after: Option[AddressId]): Iterator[(Address, Long)] = {
+  def iterator(resource: ReadOnlyDB, asset: Asset, height: Int, after: Option[AddressId]): Iterator[(Address, Long)] = {
     val prefix = asset match {
       case a: Asset.IssuedAsset => KeyTag.AssetHolder.prefixBytes ++ a.id.arr
       case Asset.Waves          => KeyTag.WavesBalanceHistory.prefixBytes
@@ -22,7 +22,7 @@ object BalanceDistribution {
         val balance = asset match {
           case a: Asset.IssuedAsset =>
             iter.next()
-            resource.assetBalanceAtHeight(aid, a, height, rdb.assetBalanceHistoryHandle).fold(0L)(_._2)
+            resource.assetBalanceAtHeight(aid, a, height).fold(0L)(_._2)
           case Asset.Waves =>
             val addressPrefix = key.dropRight(Ints.BYTES)
             var amount        = 0L

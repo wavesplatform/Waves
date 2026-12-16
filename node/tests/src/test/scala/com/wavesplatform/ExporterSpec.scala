@@ -50,7 +50,7 @@ class ExporterSpec extends FreeSpec with WithDomain with MixedChain {
 
     "refusing an Ethereum transaction stored in a legacy block" in withMixedChain { d =>
       val eth = EthTxGenerator.generateEthTransfer(TxHelpers.defaultEthSigner, TxHelpers.secondAddress, 1, Waves)
-      val key = Keys.transactionAt(Height(2), TxNum(0.toShort), d.rdb.txHandle)
+      val key = Keys.transactionAt(Height(2), TxNum(0.toShort))
       d.rdb.db.put(d.rdb.txHandle, key.keyBytes, writeTransaction(TxMeta(Height(2), TxMeta.Status.Succeeded, 0) -> eth))
 
       (the[IllegalStateException] thrownBy Exporter.exportBlocks(

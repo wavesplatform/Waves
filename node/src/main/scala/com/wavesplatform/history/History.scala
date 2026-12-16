@@ -49,7 +49,7 @@ object History {
             for {
               h <- blockchain.heightOf(id)
               height = Height(h)
-              meta      <- rdb.get(Keys.blockMetaAt(height, rdb.byHeightHandle))
+              meta      <- rdb.get(Keys.blockMetaAt(height))
               snapshots <- database.loadTxStateSnapshots(height, rdb, meta.transactionCount)
             } yield snapshots
           }

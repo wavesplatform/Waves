@@ -645,7 +645,7 @@ object Application extends ScorexLogging {
   private[wavesplatform] def loadBlockMetaAt(rdb: RDB, blockchainUpdater: CompleteBlockchainUpdater)(height: Height): Option[BlockMeta] =
     blockchainUpdater.liquidBlockMeta
       .filter(_ => blockchainUpdater.height == height.toInt)
-      .orElse(rdb.get(Keys.blockMetaAt(height, rdb.byHeightHandle)).flatMap(BlockMeta.fromPb))
+      .orElse(rdb.get(Keys.blockMetaAt(height)).flatMap(BlockMeta.fromPb))
       .map { blockMeta =>
         val rewardShares = BlockRewardCalculator.getSortedBlockRewardShares(height.toInt, blockMeta.header.generator.toAddress, blockchainUpdater)
         blockMeta.copy(

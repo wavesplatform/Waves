@@ -5,18 +5,18 @@ import com.wavesplatform.metrics.RocksDBStats
 import com.wavesplatform.metrics.RocksDBStats.DbHistogramExt
 import com.wavesplatform.state.Height
 import com.wavesplatform.transaction.Asset.IssuedAsset
-import org.rocksdb.{ColumnFamilyHandle, ReadOptions, RocksDB, RocksIterator, Status}
+import org.rocksdb.{ColumnFamilyHandle, ReadOptions, RocksIterator}
 import sun.nio.ch.Util
 
 import scala.jdk.CollectionConverters.*
-
 import scala.util.Using
 
-class ReadOnlyDB private[database] (db: RocksDB, iteratorCF: ColumnFamilyHandle) {
+class ReadOnlyDB private[database] (access: DBExt, iteratorCF: ColumnFamilyHandle) {
+  private val db          = access.db
   private val snapshot    = db.getSnapshot
   private val readOptions = new ReadOptions().setSnapshot(snapshot).setVerifyChecksums(false)
 
-  protected final def cf(key: Key[?]): ColumnFamilyHandle = key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily)
+  protected final def cf(key: Key[?]): ColumnFamilyHandle = access.resolve(key.columnFamily)
 
   private def read(key: Key[?]): Array[Byte] = {
     val bytes = db.get(cf(key), readOptions, key.keyBytes)
@@ -34,8 +34,8 @@ class ReadOnlyDB private[database] (db: RocksDB, iteratorCF: ColumnFamilyHandle)
   def hasInHistory(historyKey: Key[Seq[Height]], valueKey: Height => Key[?]): Boolean =
     get(historyKey).headOption.exists(h => has(valueKey(h)))
 
-  def assetBalanceAtHeight(aid: AddressId, asset: IssuedAsset, height: Int, history: RDB.CF.AssetBalanceHistory.Handle): Option[(Int, Long)] =
-    CurrentBalance.atHeight(get(Keys.assetBalance(aid, asset)), height, h => get(Keys.assetBalanceAt(aid, asset, h, history)))
+  def assetBalanceAtHeight(aid: AddressId, asset: IssuedAsset, height: Int): Option[(Int, Long)] =
+    CurrentBalance.atHeight(get(Keys.assetBalance(aid, asset)), height, h => get(Keys.assetBalanceAt(aid, asset, h)))
 
   // Keep one result per input key. Callers zip these with transaction numbers and asset IDs.
   def multiGet[A](keys: collection.IndexedSeq[Key[A]], valBufferSize: Int): Seq[Option[A]] =
@@ -67,7 +67,7 @@ class ReadOnlyDB private[database] (db: RocksDB, iteratorCF: ColumnFamilyHandle)
       val results = db.multiGetByteBuffers(readOptions, keys.map(cf).asJava, keyBuffers.asJava, values.asJava)
       Vector.tabulate(keys.size) { i =>
         val result = results.get(i)
-        if (result.status.getCode != Status.Code.Ok) None
+        if (!found(result.status)) None
         else {
           val bytes =
             if (result.requiredSize > result.value.remaining()) read(keys(i))
@@ -121,19 +121,24 @@ class ReadOnlyDB private[database] (db: RocksDB, iteratorCF: ColumnFamilyHandle)
 
   def newIterator: RocksIterator = db.newIterator(iteratorCF, fullOptions)
 
-  def iterateOverWithSeek(prefix: Array[Byte], seek: Array[Byte], cfh: Option[ColumnFamilyHandle] = None)(f: DBEntry => Boolean): Unit =
-    Using.resource(db.newIterator(cfh.getOrElse(iteratorCF), fullOptions)) { iter =>
-      iter.seek(seek)
-      var continue = true
-      while (continue && iter.isValid) {
-        val key = iter.key()
-        continue = key.startsWith(prefix) && f(Maps.immutableEntry(key, iter.value()))
-        if (continue) iter.next()
+  def iterateOverWithSeek(prefix: Array[Byte], seek: Array[Byte], cfh: Option[ColumnFamilyHandle] = None, fillCache: Boolean = true)(
+      f: DBEntry => Boolean
+  ): Unit =
+    Using.resource(new ReadOptions(fullOptions).setFillCache(fillCache)) { options =>
+      Using.resource(db.newIterator(cfh.getOrElse(iteratorCF), options)) { iter =>
+        iter.seek(seek)
+        var continue = true
+        while (continue && iter.isValid) {
+          val key = iter.key()
+          continue = key.startsWith(prefix) && f(Maps.immutableEntry(key, iter.value()))
+          if (continue) iter.next()
+        }
+        iter.status()
       }
     }
 
-  def iterateOver(prefix: Array[Byte], cfh: Option[ColumnFamilyHandle] = None)(f: DBEntry => Unit): Unit =
-    iterateOverWithSeek(prefix, prefix, cfh) { entry =>
+  def iterateOver(prefix: Array[Byte], cfh: Option[ColumnFamilyHandle] = None, fillCache: Boolean = true)(f: DBEntry => Unit): Unit =
+    iterateOverWithSeek(prefix, prefix, cfh, fillCache) { entry =>
       f(entry)
       true
     }
@@ -145,6 +150,7 @@ class ReadOnlyDB private[database] (db: RocksDB, iteratorCF: ColumnFamilyHandle)
   def prefixExists(prefix: Array[Byte], cfh: ColumnFamilyHandle): Boolean =
     Using.resource(db.newIterator(cfh, prefixOptions)) { iter =>
       iter.seek(prefix)
+      iter.status()
       iter.isValid
     }
 }

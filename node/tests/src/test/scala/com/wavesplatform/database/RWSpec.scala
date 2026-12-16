@@ -1,12 +1,12 @@
 package com.wavesplatform.database
 
 import com.wavesplatform.db.WithState
-import com.wavesplatform.state.Height
+import com.wavesplatform.state.{Height, TxNum}
 import com.wavesplatform.test.FreeSpec
 import com.wavesplatform.utils.*
 import monix.execution.schedulers.TestScheduler
 import monix.reactive.Observable
-import org.rocksdb.RocksIterator
+import org.rocksdb.{RocksDBException, RocksIterator, Status}
 
 import scala.collection.mutable.ArrayBuffer
 
@@ -14,6 +14,47 @@ class RWSpec extends FreeSpec with WithState {
   private def bytes(s: String): Array[Byte] = s.utf8Bytes
 
   private def valueOf(rdb: RDB, key: String): Option[String] = Option(rdb.db.get(bytes(key))).map(new String(_, "UTF-8"))
+
+  "storage version 6 keeps the persisted key tag ordinals" in {
+    val names = """
+                  |Version Height HeightOf WavesBalance WavesBalanceHistory AssetBalanceHistory AssetBalance AssetDetailsHistory
+                  |AssetDetails LeaseBalanceHistory LeaseBalance LeaseDetailsHistory LeaseDetails FilledVolumeAndFeeHistory
+                  |FilledVolumeAndFee ChangedAddresses ChangedWavesBalances AddressIdOfAlias LastAddressId AddressId IdToAddress
+                  |AddressScriptHistory AddressScript ApprovedFeatures ActivatedFeatures DataHistory Data SponsorshipHistory
+                  |Sponsorship CarryFee AssetScriptHistory AssetScript SafeRollbackHeight LastCleanupHeight BlockInfoAtHeight
+                  |NthTransactionInfoAtHeight AddressTransactionHeightTypeAndNums TransactionMetaById InvokeScriptResult
+                  |DisabledAliases AssetStaticInfo NftPossession IssuedAssets UpdatedAssets SponsoredAssets StateHash
+                  |EthereumTransactionMeta NthTransactionStateSnapshotAtHeight MaliciousMinerBanHeights BlockStateHash
+                  |AddressLeaseInfoSeq FinalizedBlockHeight FinalizedBlockHeightAt CommittedGenerators ConflictGenerators
+                  |CommitmentTransactions GeneratorBalances AssetHolder
+                  |""".stripMargin.trim.split("\\s+").toList
+    RDB.StorageVersion shouldBe 6
+    KeyTag.values.take(names.size).map(_.toString).toList shouldBe names
+  }
+
+  "address transaction entries occupy seven bytes apiece" in {
+    val entries = Seq((1.toByte, TxNum(42), 1024), (7.toByte, TxNum(0), 65536))
+    val encoded = writeTransactionHNSeqAndType(entries)
+    encoded.length shouldBe 14
+    readTransactionHNSeqAndType(encoded) shouldBe entries
+    readTransactionHNSeqAndType(Array.emptyByteArray) shouldBe empty
+    intercept[IllegalArgumentException](readTransactionHNSeqAndType(encoded.drop(1)))
+  }
+
+  "only NotFound is a missing key" in {
+    def status(code: Status.Code) = new Status(code, Status.SubCode.None, "test")
+    found(status(Status.Code.Ok)) shouldBe true
+    found(status(Status.Code.NotFound)) shouldBe false
+    intercept[RocksDBException](found(status(Status.Code.IOError)))
+    intercept[RocksDBException](found(status(Status.Code.Corruption)))
+  }
+
+  "keys with identical bytes in different families are distinct" in {
+    val height = Height(1)
+    val a      = Key.fromBytes(KeyTag.Height, height.toByteArray, identity, identity)
+    val b      = Key.fromBytes(KeyTag.BlockStateHash, height.toByteArray, identity, identity)
+    Set(a, b).size shouldBe 2
+  }
 
   "multi-get keeps missing keys in place" in tempDb { rdb =>
     val keys = ArrayBuffer(Keys.height, Keys.safeRollbackHeight, Keys.lastCleanupHeight)
@@ -29,7 +70,7 @@ class RWSpec extends FreeSpec with WithState {
 
   "multi-get reads mixed column families from one snapshot" in tempDb { rdb =>
     val keys =
-      Vector(Keys.finalizedHeight, Keys.finalizedHeightAt(Height(4), rdb.byHeightHandle), Keys.finalizedHeightAt(Height(5), rdb.byHeightHandle))
+      Vector(Keys.finalizedHeight, Keys.finalizedHeightAt(Height(4)), Keys.finalizedHeightAt(Height(5)))
     rdb.readWrite { rw =>
       rw.put(keys.head, Some(Height(3)))
       rw.put(keys.last, Some(Height(4)))
@@ -59,7 +100,7 @@ class RWSpec extends FreeSpec with WithState {
     var iterator: RocksIterator           = null
     val snapshots                         = rdb.db.getLongProperty("rocksdb.num-snapshots")
     val stream = rdb
-      .readOnlyObservable(rdb.apiHandle)
+      .readOnlyObservable(RDB.CF.Api)
       .flatMap { ro =>
         ro.withPrefixIterator(it => iterator = it)(fail("closed too early"))
         Observable.never[Unit]

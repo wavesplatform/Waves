@@ -237,9 +237,12 @@ package object database {
 
   def readBlockMeta(bs: Array[Byte]): pb.BlockMeta = pb.BlockMeta.parseFrom(bs)
 
+  private val AddressTxEntrySize = 1 + java.lang.Short.BYTES + Integer.BYTES // type, transaction number, stored size
+
   def readTransactionHNSeqAndType(bs: Array[Byte]): Seq[(Byte, TxNum, Int)] = {
+    require(bs.length % AddressTxEntrySize == 0, s"Invalid address transaction index length: ${bs.length}")
     val ndi = newDataInput(bs)
-    List.fill(ndi.readInt()) {
+    List.fill(bs.length / AddressTxEntrySize) {
       val tp   = ndi.readByte()
       val num  = TxNum(ndi.readShort())
       val size = ndi.readInt()
@@ -248,9 +251,7 @@ package object database {
   }
 
   def writeTransactionHNSeqAndType(numSeq: Seq[(Byte, TxNum, Int)]): Array[Byte] = {
-    val numSeqLength = numSeq.length
-    val ndo          = newDataOutput(4 + numSeqLength * (1 + 2 + 4))
-    ndo.writeInt(numSeqLength)
+    val ndo = newDataOutput(numSeq.length * AddressTxEntrySize)
     numSeq.foreach { case (tp, num, size) =>
       ndo.writeByte(tp)
       ndo.writeShort(num.toShort)
@@ -387,7 +388,13 @@ package object database {
 
   def writeCommitmentTransactions(data: Seq[TransactionId]): Array[Byte] = data.view.flatMap(_.arr).toArray
 
-  def getKeyBuffersFromKeys(keys: collection.IndexedSeq[Key[?]]): collection.IndexedSeq[ByteBuffer] =
+  private[database] def found(status: Status): Boolean = status.getCode match {
+    case Status.Code.Ok       => true
+    case Status.Code.NotFound => false
+    case _                    => throw new RocksDBException(status)
+  }
+
+  private[database] def getKeyBuffersFromKeys(keys: collection.IndexedSeq[Key[?]]): collection.IndexedSeq[ByteBuffer] =
     keys.map { k =>
       val arr = k.keyBytes
       val b   = Util.getTemporaryDirectBuffer(arr.length)
@@ -395,7 +402,7 @@ package object database {
       b
     }
 
-  def getValueBuffers(amount: Int, bufferSize: Int): IndexedSeq[ByteBuffer] =
+  private[database] def getValueBuffers(amount: Int, bufferSize: Int): IndexedSeq[ByteBuffer] =
     IndexedSeq
       .fill(amount) {
         val buf = Util.getTemporaryDirectBuffer(bufferSize)
@@ -404,22 +411,27 @@ package object database {
       }
 
   // Raw databases (including the BlockchainUpdates store) share RDB's snapshot and batch lifecycle.
-  implicit class DBExt(val db: RocksDB) extends AnyVal {
-    def get[A](key: Key[A]): A    = key.parse(db.get(key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily), key.keyBytes))
-    def has(key: Key[?]): Boolean = db.get(key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily), key.keyBytes) != null
+  implicit class DBExt(val db: RocksDB) {
+    private[database] def resolve(cf: RDB.CF): ColumnFamilyHandle = {
+      require(cf == RDB.CF.Default, s"Use RDB for column family ${cf.name}")
+      db.getDefaultColumnFamily
+    }
 
-    def readOnly[A](f: ReadOnlyDB => A): A = readOnly(db.getDefaultColumnFamily)(f)
+    def get[A](key: Key[A]): A    = key.parse(db.get(resolve(key.columnFamily), key.keyBytes))
+    def has(key: Key[?]): Boolean = db.get(resolve(key.columnFamily), key.keyBytes) != null
 
-    def readOnly[A](iteratorCF: ColumnFamilyHandle)(f: ReadOnlyDB => A): A = {
-      val ro = new ReadOnlyDB(db, iteratorCF)
+    def readOnly[A](f: ReadOnlyDB => A): A = readOnly(RDB.CF.Default)(f)
+
+    def readOnly[A](iteratorCF: RDB.CF)(f: ReadOnlyDB => A): A = {
+      val ro = new ReadOnlyDB(this, resolve(iteratorCF))
       try f(ro)
       finally ro.close()
     }
 
-    def readOnlyObservable: Observable[ReadOnlyDB] = readOnlyObservable(db.getDefaultColumnFamily)
+    def readOnlyObservable: Observable[ReadOnlyDB] = readOnlyObservable(RDB.CF.Default)
 
-    def readOnlyObservable(iteratorCF: ColumnFamilyHandle): Observable[ReadOnlyDB] =
-      Observable.resource(Task(new ReadOnlyDB(db, iteratorCF)))(ro => Task(ro.close()))
+    def readOnlyObservable(iteratorCF: RDB.CF): Observable[ReadOnlyDB] =
+      Observable.resource(Task(new ReadOnlyDB(this, resolve(iteratorCF))))(ro => Task(ro.close()))
 
     // Reads see the snapshot taken before the batch, including after a put or delete.
     def readWrite[A](f: RW => A): A = readWrite(lowPriority = false)(f)
@@ -427,7 +439,7 @@ package object database {
     def readWrite[A](lowPriority: Boolean)(f: RW => A): A =
       Using.resource(new WriteOptions()) { wo =>
         Using.resource(new WriteBatch()) { batch =>
-          val rw = new RW(db, batch)
+          val rw = new RW(this, batch)
           try {
             val result = f(rw)
             rw.flush()
@@ -437,17 +449,22 @@ package object database {
         }
       }
 
-    def iterateOver(tag: KeyTag, cfh: Option[ColumnFamilyHandle] = None)(f: DBEntry => Unit): Unit =
-      iterateOver(tag.prefixBytes, cfh)(f)
+    // Whole-tag scans are used for diagnostics, export and resume. Keep their blocks out of the hot cache.
+    def iterateOver(tag: KeyTag)(f: DBEntry => Unit): Unit = {
+      require(tag.columnFamily != RDB.CF.ByHeight, "Use iterateOverByHeight for height-first keys")
+      readOnly(_.iterateOver(tag.prefixBytes, Some(resolve(tag.columnFamily)), fillCache = false)(f))
+    }
 
     def iterateOver(prefix: Array[Byte], cfh: Option[ColumnFamilyHandle])(f: DBEntry => Unit): Unit =
       readOnly(_.iterateOver(prefix, cfh)(f))
 
-    def iterateOverByHeight(tag: KeyTag, cfh: RDB.CF.ByHeight.Handle)(f: (Height, Array[Byte]) => Unit): Unit =
-      iterateOver(Array.emptyByteArray, Some(cfh)) { e =>
+    def iterateOverByHeight(tag: KeyTag)(f: (Height, Array[Byte]) => Unit): Unit = {
+      require(tag.columnFamily == RDB.CF.ByHeight)
+      readOnly(_.iterateOver(Array.emptyByteArray, Some(resolve(tag.columnFamily)), fillCache = false) { e =>
         val (height, keyTag) = Keys.parseByHeightKey(e.getKey)
         if (keyTag == tag.ordinal.toShort) f(height, e.getValue)
-      }
+      })
+    }
 
   }
 
@@ -537,7 +554,7 @@ package object database {
 
   def loadBlock(height: Height, rdb: RDB): Option[Block] =
     for {
-      meta <- rdb.get(Keys.blockMetaAt(height, rdb.byHeightHandle))
+      meta <- rdb.get(Keys.blockMetaAt(height))
     } yield createBlock(PBBlocks.vanilla(meta.getHeader), meta.signature.toByteStr, loadTransactions(height, rdb).map(_._2))
 
   def loadAssetDescription(resource: ReadOnlyDB, asset: IssuedAsset): Option[AssetDescription] =

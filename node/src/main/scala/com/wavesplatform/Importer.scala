@@ -59,7 +59,8 @@ object Importer extends ScorexLogging {
       importHeight: Int = Int.MaxValue,
       format: String = Formats.Binary,
       verify: Boolean = true,
-      maxQueueSize: Int = 100
+      maxQueueSize: Int = 100,
+      compactTxMeta: Boolean = false
   )
 
   def parseOptions(args: Array[String]): ImportOptions = {
@@ -102,6 +103,9 @@ object Importer extends ScorexLogging {
           .text("Max size of blocks' queue")
           .action((maxSize, c) => c.copy(maxQueueSize = maxSize))
           .validate(maxSize => if (maxSize > 0) success else failure("Max blocks' queue size must be > 0")),
+        opt[Unit]("compact-tx-meta")
+          .text("Compact the transaction ID index after importing blocks")
+          .action((_, c) => c.copy(compactTxMeta = true)),
         help("help").hidden()
       )
     }
@@ -474,7 +478,7 @@ object Importer extends ScorexLogging {
       lazy val blocksFileOffset = importOptions.format match {
         case Formats.Binary =>
           var blocksOffset = 0L
-          rdb.iterateOverByHeight(KeyTag.BlockInfoAtHeight, rdb.byHeightHandle) { (height, value) =>
+          rdb.iterateOverByHeight(KeyTag.BlockInfoAtHeight) { (height, value) =>
             if (height.toInt > 1) { // Skip genesis
               val meta = com.wavesplatform.database.readBlockMeta(value)
               blocksOffset += meta.size + 4
@@ -545,7 +549,8 @@ object Importer extends ScorexLogging {
           blockchainUpdater.shutdown()
           rdbWriter.close()
           ImportProbe.unwatch()
-          rdb.close()
+          try rdb.flush()
+          finally rdb.close()
         }
       }
 
@@ -558,6 +563,9 @@ object Importer extends ScorexLogging {
         blocksFileOffset == 0,
         scheduler
       )
+      if (importOptions.compactTxMeta) lock.synchronized {
+        if (!quit) RDB.compactTxMeta(rdb)
+      }
     }
   }
 }

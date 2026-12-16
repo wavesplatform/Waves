@@ -15,10 +15,10 @@ Stop the node before opening its database with the importer or an offline utilit
 ```sh
 # Import through a target height, then inspect the highest persisted block.
 waves import -c node.conf -i blocks -h 3900001
-waves util -c node.conf state-hash
+waves util state-hash -c node.conf
 
 # Check a specific persisted height.
-waves util -c node.conf state-hash 3900000
+waves util state-hash -c node.conf 3900000
 
 # Resume to the end of the export using transaction snapshots.
 waves import -c node.conf -i blocks -s snapshots
@@ -35,6 +35,7 @@ On shutdown with NG active and a liquid block present, the importer tries to per
 | `-s`, `--snapshots-file` | Apply matching transaction snapshots instead of executing transactions. |
 | `-f`, `--format` | Use `BINARY` (default) or `PROTOBUF` to match the export. This affects resume positioning. |
 | `-q`, `--max-queue-size` | Maximum queued blocks, default 100. Increasing it also raises the potential memory cost of parsed blocks and snapshots. |
+| `--compact-tx-meta` | Merge the transaction ID index after reading blocks. Off by default. Allow extra disk space roughly equal to the current size of `tx-meta`. |
 | `-n`, `--no-verify` | Disables signature verification in the appender. Keep verification enabled for validation runs. |
 
 ### Resume and input failures
@@ -57,7 +58,7 @@ On shutdown with NG active and a liquid block present, the importer tries to per
 
 Disabling storage leaves existing transaction snapshots readable. Re-enabling it only covers subsequent writes. Historical REST and gRPC snapshot queries, light peers and snapshot export need the corresponding records. Block-only export still works. [History](../../node/src/main/scala/com/wavesplatform/history/History.scala) accepts a persisted snapshot set only when its count matches the block's transaction count. An empty block has a valid empty set. Light-node rollback can replay a block without stored snapshots by executing its transactions.
 
-A debug hash lookup can return no result for a future height or the liquid tip. The REST route returns 404 in that case. Use `waves util -c node.conf state-hash` offline to inspect the persisted tip.
+A debug hash lookup can return no result for a future height or the liquid tip. The REST route returns 404 in that case. Use `waves util state-hash -c node.conf` offline to inspect the persisted tip.
 
 ## Append path and shutdown
 
@@ -69,9 +70,9 @@ Keep blockchain reads under `readerLock`. A native `hitSource` read can outlive 
 
 ## RocksDB layout
 
-Storage version **5** uses one directory per column family under `waves.db.directory`. The read-only version check precedes writable open because opening can create missing families. For incompatible non-empty state, rebuild in an empty directory or restore a compatible archive. Version 4 used `asset-history` and `order-history`. RocksDB records family names in its manifest, so changing directory names alone cannot upgrade the database.
+Storage version **6** uses one directory per column family under `waves.db.directory`. The read-only version check precedes writable open because opening can create missing families. Use a fresh directory or a version 6 archive. Version 5 has different key ordinals and address transaction records, so it requires a rebuild.
 
-Use `RDB.CF` for names and handle lookup and [Keys.scala](../../node/src/main/scala/com/wavesplatform/database/Keys.scala) for byte layouts. The cache column identifies the shared cache or the family with its own cache.
+[KeyTag.scala](../../node/src/main/scala/com/wavesplatform/database/KeyTag.scala) assigns the family and ordinal for each key. Append new tags to preserve existing ordinals. The ordinal test in `RWSpec` guards against accidental reordering. [Keys.scala](../../node/src/main/scala/com/wavesplatform/database/Keys.scala) defines the byte layouts. The open database resolves each key's family to its own handle. The cache column identifies the shared cache or the family with its own cache.
 
 | Family | Contents and access pattern | Cache |
 | --- | --- | --- |
@@ -88,6 +89,8 @@ Use `RDB.CF` for names and handle lookup and [Keys.scala](../../node/src/main/sc
 | `invoke-results` | Stored invocation results by height and transaction number | API |
 
 Most keys start with a two-byte tag. In `by-height`, a four-byte height precedes the tag so records for one height stay together. Tag-first families use a two-byte SST partitioner. A diagnostic that decodes the first two bytes as a tag must special-case `by-height`.
+
+The address transaction index stores seven bytes per transaction (one for type, two for transaction number and four for encoded size). The reader derives the count from the value length. Missing asset change lists and generator balances represent empty collections. Transaction metadata includes spent complexity. Rollback clears position-based invoke results and transaction snapshots even when the current configuration disables writes.
 
 ### History and rollback
 
@@ -107,13 +110,16 @@ Only standalone `data-current` enables in-place updates. These can disable Rocks
 | --- | --- | --- |
 | `main-cache-size` | `2G` | Shared by the six main families. Distinguish this block cache from the application's `waves.db.max-cache-size`. |
 | `tx-cache-size`, `tx-meta-cache-size`, `tx-snapshot-cache-size`, `api-cache-size` | `16M` each | Index and filter blocks can be pinned. Actual usage can exceed the configured capacity. Count each shared cache once. |
+| `max-total-wal-size` | `2g` | Normal opens use this WAL flush threshold. Imports use automatic sizing and wait for all column families to flush before closing RocksDB. |
 | `max-open-files` | `512` | Compare table opens and native memory. With `-1`, table readers can accumulate over a long run. |
 | `bottommost-file-compaction-delay` | 86,400 seconds on `tx`, `tx-snapshot` and `invoke-results` | Defers `BottommostFiles` rewrites. Ordinary leveled compaction remains active. Families absent from the effective map use zero. |
 | `enable-statistics` | `false` | Enable for RocksDB counters and histograms. Keep the setting consistent across comparisons. |
 
 Apply compaction delays to both import and normal startup. Values are seconds from 0 to 4,294,967,295. Unknown family names fail at open. Check the effective values in the latest `OPTIONS-*` file.
 
-Automatic compaction is disabled for `tx-meta`. Its L0 file count can grow even when other families keep up. For a manual merge, stop the node and run `waves util -c node.conf compact-tx-meta`. Allow roughly the current size of that family in extra disk space.
+`default`, `api` and `data-current` use a ten-byte capped prefix extractor for address scans and pin L0 index and filter blocks. The other families disable L0 pinning. The prefix Bloom ratio in memtables is 0.10 for `data-current` and 0.25 for `default` and `api`. The remaining families do not use prefix Bloom filters. `tx-meta` uses whole-key filtering with a 0.02 memtable Bloom ratio, 2 KiB data blocks and partitioned filters. Avoid calling `optimizeForPointLookup` after configuring the table because it replaces the block cache and the table settings.
+
+Standalone imports disable automatic compaction for `tx-meta`. Normal node opens and imports with concurrent readers enable it. To merge the index before the next node start, pass `--compact-tx-meta` on the final import stage or stop the node and run `waves util compact-tx-meta -c node.conf`. The importer runs the optional compaction before the shutdown hook persists the last liquid block.
 
 ## Measure an import
 

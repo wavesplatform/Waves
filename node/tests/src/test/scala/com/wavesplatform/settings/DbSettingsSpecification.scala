@@ -70,6 +70,7 @@ class DbSettingsSpecification extends FlatSpec {
         txSnapshotCacheSize = SizeInBytes(16L * 1024 * 1024),
         apiCacheSize = SizeInBytes(16L * 1024 * 1024),
         writeBufferSize = SizeInBytes(128L * 1024 * 1024),
+        maxTotalWalSize = SizeInBytes(2L << 30),
         enableStatistics = false,
         allowMmapReads = false,
         parallelism = 2,

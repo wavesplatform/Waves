@@ -162,7 +162,7 @@ object WavesEnvironmentRebenchmark {
 
     lazy val allTransactions: IndexedSeq[Array[Byte]] = {
       val txCountAtHeight =
-        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
+        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h))).fold(0)(_.transactionCount))
 
       1.to(environment.height.toInt, 100)
         .flatMap { h =>
@@ -170,13 +170,13 @@ object WavesEnvironmentRebenchmark {
           if (txCount == 0)
             None
           else
-            rdb.get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort), rdb.txHandle)).map(_._2.id().arr)
+            rdb.get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort))).map(_._2.id().arr)
         }
     }
 
     lazy val dataEntries: IndexedSeq[(DataEntry[?], Recipient.Address)] = {
       val txCountAtHeight =
-        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
+        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h))).fold(0)(_.transactionCount))
 
       1.to(environment.height.toInt, 10)
         .flatMap { h =>
@@ -185,7 +185,7 @@ object WavesEnvironmentRebenchmark {
             None
           else
             rdb
-              .get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort), rdb.txHandle))
+              .get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort)))
               .collect {
                 case (meta, dataTx: DataTransaction) if meta.status == Status.Succeeded && dataTx.data.nonEmpty =>
                   (
@@ -198,7 +198,7 @@ object WavesEnvironmentRebenchmark {
 
     lazy val transferTransactions: IndexedSeq[ByteStr] = {
       val txCountAtHeight =
-        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h), rdb.byHeightHandle)).fold(0)(_.transactionCount))
+        Map.empty[Int, Int].withDefault(h => rdb.get(Keys.blockMetaAt(Height(h))).fold(0)(_.transactionCount))
 
       1.to(environment.height.toInt, 100)
         .flatMap { h =>
@@ -207,7 +207,7 @@ object WavesEnvironmentRebenchmark {
             None
           else
             rdb
-              .get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort), rdb.txHandle))
+              .get(Keys.transactionAt(Height(h), TxNum(Random.nextInt(txCount).toShort)))
               .collect { case (meta, transferTx: TransferTransaction) if meta.status == Status.Succeeded => transferTx.id() }
         }
     }

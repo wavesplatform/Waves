@@ -5,7 +5,6 @@ import com.wavesplatform.account.{Address, Alias}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.crypto.bls.BlsPublicKey
-import com.wavesplatform.database.RDB.CF
 import com.wavesplatform.database.protobuf.{EthereumTransactionMeta, StaticAssetInfo, TransactionMeta, BlockMeta as PBBlockMeta}
 import com.wavesplatform.protobuf.snapshot.TransactionStateSnapshot
 import com.wavesplatform.state.*
@@ -96,8 +95,8 @@ object Keys {
   def assetBalance(addressId: AddressId, asset: IssuedAsset): Key[CurrentBalance] =
     Key(AssetBalance, addressId.toByteArray ++ asset.id.arr, readCurrentBalance, writeCurrentBalance)
 
-  def assetBalanceAt(addressId: AddressId, asset: IssuedAsset, height: Height, cfh: CF.AssetBalanceHistory.Handle): Key[BalanceNode] =
-    Key(AssetBalanceHistory, h(height) ++ asset.id.arr ++ addressId.toByteArray, readBalanceNode, writeBalanceNode, Some(cfh))
+  def assetBalanceAt(addressId: AddressId, asset: IssuedAsset, height: Height): Key[BalanceNode] =
+    Key(AssetBalanceHistory, h(height) ++ asset.id.arr ++ addressId.toByteArray, readBalanceNode, writeBalanceNode)
 
   def assetBalanceHistoryPrefix(height: Height): Array[Byte] = AssetBalanceHistory.prefixBytes ++ h(height)
 
@@ -109,12 +108,12 @@ object Keys {
   def assetDetails(asset: IssuedAsset)(height: Height): Key[(AssetInfo, AssetVolumeInfo)] =
     Key(AssetDetails, hBytes(asset.id.arr, height), readAssetDetails, writeAssetDetails)
 
-  def issuedAssets(height: Height, cfh: CF.ByHeight.Handle): Key[Seq[IssuedAsset]] =
-    byHeight(IssuedAssets, height, d => readAssetIds(d).map(IssuedAsset(_)), ias => writeAssetIds(ias.map(_.id)), cfh)
-  def updatedAssets(height: Height, cfh: CF.ByHeight.Handle): Key[Seq[IssuedAsset]] =
-    byHeight(UpdatedAssets, height, d => readAssetIds(d).map(IssuedAsset(_)), ias => writeAssetIds(ias.map(_.id)), cfh)
-  def sponsorshipAssets(height: Height, cfh: CF.ByHeight.Handle): Key[Seq[IssuedAsset]] =
-    byHeight(SponsoredAssets, height, d => readAssetIds(d).map(IssuedAsset(_)), ias => writeAssetIds(ias.map(_.id)), cfh)
+  def issuedAssets(height: Height): Key[Seq[IssuedAsset]] =
+    byHeight(IssuedAssets, height, d => readAssetIds(d).map(IssuedAsset(_)), ias => writeAssetIds(ias.map(_.id)))
+  def updatedAssets(height: Height): Key[Seq[IssuedAsset]] =
+    byHeight(UpdatedAssets, height, d => readAssetIds(d).map(IssuedAsset(_)), ias => writeAssetIds(ias.map(_.id)))
+  def sponsorshipAssets(height: Height): Key[Seq[IssuedAsset]] =
+    byHeight(SponsoredAssets, height, d => readAssetIds(d).map(IssuedAsset(_)), ias => writeAssetIds(ias.map(_.id)))
   def leaseBalanceAt(addressId: AddressId, height: Height): Key[LeaseBalanceNode] =
     Key(LeaseBalanceHistory, hBytes(addressId.toByteArray, height), readLeaseBalanceNode, writeLeaseBalanceNode)
 
@@ -125,8 +124,8 @@ object Keys {
   def leaseDetails(leaseId: ByteStr)(height: Height): Key[Option[LeaseDetails]] =
     Key.opt(LeaseDetailsTag, height.toByteArray ++ leaseId.arr, readLeaseDetails, writeLeaseDetails)
 
-  def previousOrderFill(orderId: ByteStr, updateHeight: Height, cfh: CF.OrderFillHistory.Handle): Key[Option[VolumeAndFeeNode]] =
-    Key.opt(FilledVolumeAndFeeHistory, h(updateHeight) ++ orderId.arr, readVolumeAndFeeNode, writeVolumeAndFeeNode, Some(cfh))
+  def previousOrderFill(orderId: ByteStr, updateHeight: Height): Key[Option[VolumeAndFeeNode]] =
+    Key.opt(FilledVolumeAndFeeHistory, h(updateHeight) ++ orderId.arr, readVolumeAndFeeNode, writeVolumeAndFeeNode)
 
   def filledVolumeAndFee(orderId: ByteStr): Key[CurrentVolumeAndFee] =
     Key(FilledVolumeAndFee, orderId.arr, readVolumeAndFee, writeVolumeAndFee)
@@ -150,12 +149,12 @@ object Keys {
   val approvedFeatures: Key[Map[Short, Height]]  = Key(ApprovedFeatures, Array.emptyByteArray, readFeatureMap, writeFeatureMap)
   val activatedFeatures: Key[Map[Short, Height]] = Key(ActivatedFeatures, Array.emptyByteArray, readFeatureMap, writeFeatureMap)
 
-  def data(addressId: AddressId, key: String, cfh: CF.DataCurrent.Handle): Key[CurrentData] =
-    Key(Data, addressId.toByteArray ++ key.utf8Bytes, readCurrentData(key), writeCurrentData, Some(cfh))
+  def data(addressId: AddressId, key: String): Key[CurrentData] =
+    Key(Data, addressId.toByteArray ++ key.utf8Bytes, readCurrentData(key), writeCurrentData)
 
   // Height first: the nodes of one height are the keys changed at it, so rollback and cleanup iterate them by prefix
-  def dataAt(addressId: AddressId, key: String, cfh: CF.DataHistory.Handle)(height: Height): Key[DataNode] =
-    Key(DataHistory, h(height) ++ addressId.toByteArray ++ key.utf8Bytes, readDataNode(key), writeDataNode, Some(cfh))
+  def dataAt(addressId: AddressId, key: String)(height: Height): Key[DataNode] =
+    Key(DataHistory, h(height) ++ addressId.toByteArray ++ key.utf8Bytes, readDataNode(key), writeDataNode)
 
   def dataHistoryAtPrefix(height: Height): Array[Byte] = KeyTag.DataHistory.prefixBytes ++ h(height)
 
@@ -163,8 +162,8 @@ object Keys {
   def sponsorship(asset: IssuedAsset)(height: Height): Key[SponsorshipValue] =
     Key(Sponsorship, hBytes(asset.id.arr, height), readSponsorship, writeSponsorship)
 
-  def carryFee(height: Height, cfh: CF.ByHeight.Handle): Key[Long] =
-    byHeight(CarryFee, height, Option(_).fold(0L)(Longs.fromByteArray), Longs.toByteArray, cfh)
+  def carryFee(height: Height): Key[Long] =
+    byHeight(CarryFee, height, Option(_).fold(0L)(Longs.fromByteArray), Longs.toByteArray)
 
   def assetScriptHistory(asset: IssuedAsset): Key[Seq[Height]] = historyKey(AssetScriptHistory, asset.id.arr)
   def assetScript(asset: IssuedAsset)(height: Height): Key[Option[AssetScriptInfo]] =
@@ -175,59 +174,54 @@ object Keys {
   val safeRollbackHeight: Key[Height] = heightKey(SafeRollbackHeight)
   val lastCleanupHeight: Key[Height]  = heightKey(LastCleanupHeight)
 
-  def blockMetaAt(height: Height, cfh: CF.ByHeight.Handle): Key[Option[PBBlockMeta]] =
-    byHeightOpt(BlockInfoAtHeight, height, readBlockMeta, writeBlockMeta, cfh)
+  def blockMetaAt(height: Height): Key[Option[PBBlockMeta]] =
+    byHeightOpt(BlockInfoAtHeight, height, readBlockMeta, writeBlockMeta)
 
-  def blockInfoBytesAt(height: Height, cfh: CF.ByHeight.Handle): Key[Option[Array[Byte]]] =
-    byHeightOpt(BlockInfoAtHeight, height, identity, unsupported("Can not explicitly write block bytes"), cfh)
+  def blockInfoBytesAt(height: Height): Key[Option[Array[Byte]]] =
+    byHeightOpt(BlockInfoAtHeight, height, identity, unsupported("Can not explicitly write block bytes"))
 
-  def transactionAt(height: Height, n: TxNum, cfHandle: CF.Tx.Handle): Key[Option[(TxMeta, Transaction)]] =
+  def transactionAt(height: Height, n: TxNum): Key[Option[(TxMeta, Transaction)]] =
     Key.opt[(TxMeta, Transaction)](
       NthTransactionInfoAtHeight,
       hNum(height, n),
       readTransaction(height),
-      writeTransaction,
-      Some(cfHandle)
+      writeTransaction
     )
 
-  def transactionStateSnapshotAt(height: Height, n: TxNum, cfHandle: CF.TxSnapshot.Handle): Key[Option[TransactionStateSnapshot]] =
+  def transactionStateSnapshotAt(height: Height, n: TxNum): Key[Option[TransactionStateSnapshot]] =
     Key.opt[TransactionStateSnapshot](
       NthTransactionStateSnapshotAtHeight,
       hNum(height, n),
       TransactionStateSnapshot.parseFrom,
-      _.toByteArray,
-      Some(cfHandle)
+      _.toByteArray
     )
 
-  def addressTransactionHN(addressId: AddressId, height: Height, cfh: CF.Api.Handle): Key[Option[Seq[(Byte, TxNum, Int)]]] =
+  def addressTransactionHN(addressId: AddressId, height: Height): Key[Option[Seq[(Byte, TxNum, Int)]]] =
     Key.opt(
       AddressTransactionHeightTypeAndNums,
       hAddr(height, addressId),
       readTransactionHNSeqAndType,
-      writeTransactionHNSeqAndType,
-      Some(cfh)
+      writeTransactionHNSeqAndType
     )
 
-  def addressLeaseSeq(addressId: AddressId, height: Height, cfh: CF.Api.Handle): Key[Option[Seq[ByteStr]]] =
+  def addressLeaseSeq(addressId: AddressId, height: Height): Key[Option[Seq[ByteStr]]] =
     Key.opt(
       AddressLeaseInfoSeq,
       hAddr(height, addressId),
       readLeaseIdSeq,
-      writeLeaseIdSeq,
-      Some(cfh)
+      writeLeaseIdSeq
     )
 
-  def transactionMetaById(txId: TransactionId, cfh: CF.TxMeta.Handle): Key[Option[TransactionMeta]] =
+  def transactionMetaById(txId: TransactionId): Key[Option[TransactionMeta]] =
     Key.opt(
       TransactionMetaById,
       txId.arr,
       TransactionMeta.parseFrom,
-      _.toByteArray,
-      Some(cfh)
+      _.toByteArray
     )
 
-  def invokeScriptResult(height: Height, txNum: TxNum, cfh: CF.InvokeResults.Handle): Key[Option[InvokeScriptResult]] =
-    Key.opt(InvokeScriptResultTag, hNum(height, txNum), InvokeScriptResult.fromBytes, InvokeScriptResult.toBytes, Some(cfh))
+  def invokeScriptResult(height: Height, txNum: TxNum): Key[Option[InvokeScriptResult]] =
+    Key.opt(InvokeScriptResultTag, hNum(height, txNum), InvokeScriptResult.fromBytes, InvokeScriptResult.toBytes)
 
   val disabledAliases: Key[Set[Alias]] = Key(
     DisabledAliases,
@@ -242,17 +236,17 @@ object Keys {
   def assetStaticInfo(addr: ERC20Address): Key[Option[StaticAssetInfo]] =
     Key.opt(AssetStaticInfo, addr.arr, StaticAssetInfo.parseFrom, _.toByteArray)
 
-  def nftAt(addressId: AddressId, height: Height, ordinal: Int, assetId: IssuedAsset, cfh: CF.Api.Handle): Key[Option[Unit]] =
-    Key.opt(NftPossession, intBytes(hAddr(height, addressId), ordinal) ++ assetId.id.arr, _ => (), _ => Array.emptyByteArray, Some(cfh))
+  def nftAt(addressId: AddressId, height: Height, ordinal: Int, assetId: IssuedAsset): Key[Option[Unit]] =
+    Key.opt(NftPossession, intBytes(hAddr(height, addressId), ordinal) ++ assetId.id.arr, _ => (), _ => Array.emptyByteArray)
 
-  def stateHash(height: Height, cfh: CF.ByHeight.Handle): Key[Option[StateHash]] =
-    byHeightOpt(StateHash, height, readStateHash, writeStateHash, cfh)
+  def stateHash(height: Height): Key[Option[StateHash]] =
+    byHeightOpt(StateHash, height, readStateHash, writeStateHash)
 
-  def blockStateHash(height: Height, cfh: CF.ByHeight.Handle): Key[ByteStr] =
-    byHeight(BlockStateHash, height, Option(_).fold(TxStateSnapshotHashBuilder.InitStateHash)(ByteStr(_)), _.arr, cfh)
+  def blockStateHash(height: Height): Key[ByteStr] =
+    byHeight(BlockStateHash, height, Option(_).fold(TxStateSnapshotHashBuilder.InitStateHash)(ByteStr(_)), _.arr)
 
-  def ethereumTransactionMeta(height: Height, txNum: TxNum, cfh: CF.Api.Handle): Key[Option[EthereumTransactionMeta]] =
-    Key.opt(EthereumTransactionMetaTag, hNum(height, txNum), EthereumTransactionMeta.parseFrom, _.toByteArray, Some(cfh))
+  def ethereumTransactionMeta(height: Height, txNum: TxNum): Key[Option[EthereumTransactionMeta]] =
+    Key.opt(EthereumTransactionMetaTag, hNum(height, txNum), EthereumTransactionMeta.parseFrom, _.toByteArray)
 
   def maliciousMinerBanHeights(addressBytes: Array[Byte]): Key[Seq[Height]] =
     historyKey(MaliciousMinerBanHeights, addressBytes)
@@ -265,20 +259,19 @@ object Keys {
     _.fold(Array.emptyByteArray)(_.toByteArray)
   )
 
-  def finalizedHeightAt(at: Height, cfh: CF.ByHeight.Handle): Key[Option[Height]] =
-    byHeight(FinalizedBlockHeightAt, at, readFinalizedHeight, _.fold(Array.emptyByteArray)(_.toByteArray), cfh)
+  def finalizedHeightAt(at: Height): Key[Option[Height]] =
+    byHeight(FinalizedBlockHeightAt, at, readFinalizedHeight, _.fold(Array.emptyByteArray)(_.toByteArray))
 
-  private def byHeight[V](tag: KeyTag, height: Height, parser: Array[Byte] => V, encoder: V => Array[Byte], cfh: CF.ByHeight.Handle): Key[V] =
-    Key.fromBytes(tag, byHeightPrefix(height, tag), parser, encoder, Some(cfh))
+  private def byHeight[V](tag: KeyTag, height: Height, parser: Array[Byte] => V, encoder: V => Array[Byte]): Key[V] =
+    Key.fromBytes(tag, byHeightPrefix(height, tag), parser, encoder)
 
   private def byHeightOpt[V](
       tag: KeyTag,
       height: Height,
       parser: Array[Byte] => V,
-      encoder: V => Array[Byte],
-      cfh: CF.ByHeight.Handle
+      encoder: V => Array[Byte]
   ): Key[Option[V]] =
-    byHeight[Option[V]](tag, height, Option(_).map(parser), _.fold(Array.emptyByteArray)(encoder), cfh)
+    byHeight[Option[V]](tag, height, Option(_).map(parser), _.fold(Array.emptyByteArray)(encoder))
 
   private def byHeightPrefix(height: Height, tag: KeyTag): Array[Byte] = h(height) ++ tag.prefixBytes
 
@@ -317,6 +310,6 @@ object Keys {
       writeCommitmentTransactions
     )
 
-  def generatorBalances(at: Height, cfh: CF.Api.Handle): Key[Option[Seq[(GeneratorIndex, Long)]]] =
-    Key.opt(GeneratorBalances, h(at), readGeneratorBalances, writeGeneratorBalances, Some(cfh))
+  def generatorBalances(at: Height): Key[Option[Seq[(GeneratorIndex, Long)]]] =
+    Key.opt(GeneratorBalances, h(at), readGeneratorBalances, writeGeneratorBalances)
 }

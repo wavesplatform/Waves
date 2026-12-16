@@ -220,7 +220,7 @@ case class Domain(
   def balance(address: Address): Long               = blockchainUpdater.balance(address)
   def balance(address: Address, asset: Asset): Long = blockchainUpdater.balance(address, asset)
 
-  def nftList(address: Address): Seq[(IssuedAsset, AssetDescription)] = rdb.readOnly(rdb.apiHandle) { resource =>
+  def nftList(address: Address): Seq[(IssuedAsset, AssetDescription)] = rdb.readOnly(RDB.CF.Api) { resource =>
     AddressPortfolio
       .nftIterator(resource, address, blockchainUpdater.bestLiquidSnapshot.orEmpty, None, blockchainUpdater.assetDescription)
       .toSeq

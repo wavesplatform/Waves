@@ -39,15 +39,15 @@ object AddressLeaseInfo {
 
   private def leasesFromDb(rdb: RDB, subject: Address): Observable[LeaseInfo] =
     for {
-      dbResource <- rdb.readOnlyObservable(rdb.apiHandle)
+      dbResource <- rdb.readOnlyObservable(RDB.CF.Api)
       (leaseId, details) <- dbResource
         .get(Keys.addressId(subject))
-        .map(fromLeaseDbIterator(dbResource, rdb.apiHandle, _))
+        .map(fromLeaseDbIterator(dbResource, _))
         .getOrElse(Observable.empty)
     } yield LeaseInfo.fromLeaseDetails(leaseId, details)
 
-  private def fromLeaseDbIterator(dbResource: ReadOnlyDB, apiHandle: RDB.CF.Api.Handle, addressId: AddressId): Observable[(ByteStr, LeaseDetails)] =
+  private def fromLeaseDbIterator(dbResource: ReadOnlyDB, addressId: AddressId): Observable[(ByteStr, LeaseDetails)] =
     Observable
-      .fromIterator(Task(new LeaseByAddressIterator(dbResource, apiHandle, addressId).asScala))
+      .fromIterator(Task(new LeaseByAddressIterator(dbResource, addressId).asScala))
       .concatMapIterable(identity)
 }

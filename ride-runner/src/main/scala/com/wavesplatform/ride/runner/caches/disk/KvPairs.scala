@@ -22,14 +22,12 @@ import com.wavesplatform.state
 import com.wavesplatform.state.{AccountScriptInfo, AssetDescription, AssetInfo, AssetVolumeInfo, DataEntry, LeaseBalance, TransactionId, TxMeta}
 import com.wavesplatform.transaction.serialization.impl.DataTxSerializer
 import com.wavesplatform.transaction.{Asset, AssetIdLength, Transaction}
-import org.rocksdb.ColumnFamilyHandle
 
 import java.io.OutputStream
 import java.nio.ByteBuffer
 
 sealed abstract class KvPair[KeyT, ValueT](
-    prefix: Short,
-    val columnFamilyHandle: Option[ColumnFamilyHandle] = None
+    prefix: Short
 )(implicit keyAsBytes: AsBytes[KeyT], valueAsBytes: AsBytes[ValueT]) {
   val name        = getClass.getSimpleName
   val prefixBytes = Shorts.toByteArray(prefix)
@@ -37,7 +35,7 @@ sealed abstract class KvPair[KeyT, ValueT](
   val prefixedKeyAsBytes: AsBytes[KeyT] = keyAsBytes.prefixed(prefixBytes)
 
   def at(key: KeyT): Key[ValueT] =
-    new Key[ValueT](name, prefixedKeyAsBytes.asBytes(key), columnFamilyHandle) {
+    new Key[ValueT](name, prefixedKeyAsBytes.asBytes(key)) {
       override def parse(bytes: Array[Byte]): ValueT = valueAsBytes.read(bytes)
       override def encode(v: ValueT): Array[Byte]    = valueAsBytes.asBytes(v)
     }

@@ -55,7 +55,7 @@ package object common {
             case ((address, `asset`), value) if cursor.forall(id => resource.get(Keys.addressId(address)).forall(_.toLong > id.toLong)) =>
               address -> value
           }
-          val balances = BalanceDistribution.iterator(rdb, resource, asset, height, cursor).map { case (address, balance) =>
+          val balances = BalanceDistribution.iterator(resource, asset, height, cursor).map { case (address, balance) =>
             val adjusted = pending.getOrElse(address, balance)
             pending = pending.removed(address)
             address -> adjusted

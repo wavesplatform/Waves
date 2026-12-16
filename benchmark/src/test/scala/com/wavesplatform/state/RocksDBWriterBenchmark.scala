@@ -96,7 +96,7 @@ object RocksDBWriterBenchmark {
       }
 
     def loadBlockMetaAt(height: Height): Option[BlockMeta] =
-      rawDB.get(Keys.blockMetaAt(height, rawDB.byHeightHandle)).flatMap(BlockMeta.fromPb)
+      rawDB.get(Keys.blockMetaAt(height)).flatMap(BlockMeta.fromPb)
 
     val cba = CommonBlocksApi(wavesSettings.synchronizationSettings.maxRollback, db, loadBlockMetaAt, loadBlockInfoAt)
 

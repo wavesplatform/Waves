@@ -5,7 +5,6 @@ import com.google.common.collect.AbstractIterator
 import com.wavesplatform.account.Address
 import com.wavesplatform.api.common.AddressTransactions.TxByAddressIterator.BatchSize
 import com.wavesplatform.common.state.ByteStr
-import com.wavesplatform.database.RDB.CF
 import com.wavesplatform.database.protobuf.EthereumTransactionMeta
 import com.wavesplatform.database.{AddressId, ReadOnlyDB, Key, Keys, RDB, readTransactionHNSeqAndType}
 import com.wavesplatform.state.{Height, InvokeScriptResult, StateSnapshot, TransactionId, TxMeta, TxNum}
@@ -38,24 +37,24 @@ object AddressTransactions {
   def loadInvokeScriptResult(rdb: RDB, txId: ByteStr): Option[InvokeScriptResult] =
     rdb.readOnly { ro =>
       for {
-        tm     <- ro.get(Keys.transactionMetaById(TransactionId(txId), rdb.txMetaHandle))
-        result <- ro.get(Keys.invokeScriptResult(Height(tm.height), TxNum(tm.num.toShort), rdb.invokeResultsHandle))
+        tm     <- ro.get(Keys.transactionMetaById(TransactionId(txId)))
+        result <- ro.get(Keys.invokeScriptResult(Height(tm.height), TxNum(tm.num.toShort)))
       } yield result
     }
 
   def loadInvokeScriptResult(rdb: RDB, height: Height, txNum: TxNum): Option[InvokeScriptResult] =
-    rdb.get(Keys.invokeScriptResult(height, txNum, rdb.invokeResultsHandle))
+    rdb.get(Keys.invokeScriptResult(height, txNum))
 
   def loadEthereumMetadata(rdb: RDB, txId: ByteStr): Option[EthereumTransactionMeta] =
     rdb.readOnly { ro =>
       for {
-        tm <- ro.get(Keys.transactionMetaById(TransactionId(txId), rdb.txMetaHandle))
-        m  <- ro.get(Keys.ethereumTransactionMeta(Height(tm.height), TxNum(tm.num.toShort), rdb.apiHandle))
+        tm <- ro.get(Keys.transactionMetaById(TransactionId(txId)))
+        m  <- ro.get(Keys.ethereumTransactionMeta(Height(tm.height), TxNum(tm.num.toShort)))
       } yield m
     }
 
   def loadEthereumMetadata(rdb: RDB, height: Height, txNum: TxNum): Option[EthereumTransactionMeta] =
-    rdb.get(Keys.ethereumTransactionMeta(height, txNum, rdb.apiHandle))
+    rdb.get(Keys.ethereumTransactionMeta(height, txNum))
 
   def allAddressTransactions(
       rdb: RDB,
@@ -88,20 +87,20 @@ object AddressTransactions {
       types: Set[Transaction.Type],
       fromId: Option[ByteStr]
   ): Observable[(TxMeta, Transaction, TxNum)] =
-    rdb.readOnlyObservable(rdb.apiHandle).flatMap { dbResource =>
+    rdb.readOnlyObservable(RDB.CF.Api).flatMap { dbResource =>
       dbResource
         .get(Keys.addressId(subject))
         .fold(Observable.empty[(TxMeta, Transaction, TxNum)]) { addressId =>
           val (maxHeight, maxTxNum) =
             fromId
-              .flatMap(id => dbResource.get(Keys.transactionMetaById(TransactionId(id), rdb.txMetaHandle)))
+              .flatMap(id => dbResource.get(Keys.transactionMetaById(TransactionId(id))))
               .fold[(Height, TxNum)](Height(Int.MaxValue) -> TxNum(Short.MaxValue)) { tm =>
                 Height(tm.height) -> TxNum(tm.num.toShort)
               }
 
           Observable
             .fromIterator(
-              Task(new TxByAddressIterator(dbResource, rdb.txHandle, rdb.apiHandle, addressId, maxHeight, maxTxNum, sender, types).asScala)
+              Task(new TxByAddressIterator(dbResource, addressId, maxHeight, maxTxNum, sender, types).asScala)
             )
             .concatMapIterable(identity)
         }
@@ -126,15 +125,13 @@ object AddressTransactions {
 
   private class TxByAddressIterator(
       db: ReadOnlyDB,
-      txHandle: CF.Tx.Handle,
-      apiHandle: CF.Api.Handle,
       addressId: AddressId,
       maxHeight: Height,
       maxTxNum: TxNum,
       sender: Option[Address],
       types: Set[Transaction.Type]
   ) extends AbstractIterator[Seq[(TxMeta, Transaction, TxNum)]] {
-    db.withPrefixIterator(_.seekForPrev(Keys.addressTransactionHN(addressId, maxHeight, apiHandle).keyBytes))(())
+    db.withPrefixIterator(_.seekForPrev(Keys.addressTransactionHN(addressId, maxHeight).keyBytes))(())
 
     final override def computeNext(): Seq[(TxMeta, Transaction, TxNum)] = db.withPrefixIterator { dbIterator =>
       val keysBuffer  = new ArrayBuffer[Key[Option[(TxMeta, Transaction)]]]()
@@ -147,7 +144,7 @@ object AddressTransactions {
         val page = if (height == maxHeight) txs.dropWhile(_._2 >= maxTxNum) else txs
         page.foreach { case (tp, txNum, size) =>
           if (types.isEmpty || types(TransactionType.fromId(tp))) {
-            keysBuffer.addOne(Keys.transactionAt(height, txNum, txHandle))
+            keysBuffer.addOne(Keys.transactionAt(height, txNum))
             numsBuffer.addOne(txNum)
             sizesBuffer.addOne(size)
           }

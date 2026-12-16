@@ -47,7 +47,7 @@ object CommonGeneratorsApi {
         val addresses = ArrayBuffer.from(ro.multiGet(addressIds.map(Keys.idToAddress), Address.AddressLength))
         val balances: Map[GeneratorIndex, Long] =
           if (at.toInt == blockchain.height) blockchain.currentGeneratorSet.fold(Map.empty)(_.map(x => x.index -> x.balance).toMap)
-          else ro.get(Keys.generatorBalances(at, rdb.apiHandle)).fold(Map.empty)(_.toMap)
+          else ro.get(Keys.generatorBalances(at)).fold(Map.empty)(_.toMap)
 
         val conflictKey       = Keys.conflictGenerators(period, at)
         val conflictKeyPrefix = conflictKey.keyBytes.dropRight(Ints.BYTES) // Drop height

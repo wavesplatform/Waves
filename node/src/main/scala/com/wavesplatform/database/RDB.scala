@@ -14,17 +14,17 @@ import scala.jdk.CollectionConverters.*
 import scala.util.{Failure, Success, Using}
 
 final class RDB private (
-    val db: RocksDB,
+    override val db: RocksDB,
     private[wavesplatform] val handles: IndexedSeq[ColumnFamilyHandle],
     acquiredResources: Seq[RocksObject]
-) extends AutoCloseable {
+) extends DBExt(db)
+    with AutoCloseable {
   private[wavesplatform] def withWrappedDb(wrapped: RocksDB): RDB = {
     require(wrapped.getNativeHandle == db.getNativeHandle, "The wrapper must use the same RocksDB instance")
     new RDB(wrapped, handles, Seq.empty)
   }
 
-  private val access = new DBExt(db)
-  export access.{get, has, readOnly, readOnlyObservable, readWrite, iterateOver, iterateOverByHeight}
+  override private[database] def resolve(cf: CF): ColumnFamilyHandle = handle(cf)
 
   def handle(cf: CF): cf.Handle = cf.handle(handles)
 
@@ -41,6 +41,9 @@ final class RDB private (
 
   def statistics: Option[Statistics] = acquiredResources.collectFirst { case s: Statistics => s }
 
+  private[wavesplatform] def flush(): Unit =
+    Using.resource(new FlushOptions().setWaitForFlush(true))(options => db.flush(options, handles.asJava))
+
   override def close(): Unit = {
     acquiredResources.foreach(_.close())
     db.close()
@@ -48,7 +51,7 @@ final class RDB private (
 }
 
 object RDB extends StrictLogging {
-  private[database] val StorageVersion = 5
+  private[database] val StorageVersion = 6
 
   // JProfiler telemetry annotations require compile-time constants.
   final val DefaultCF             = "default"
@@ -88,13 +91,13 @@ object RDB extends StrictLogging {
 
   case class OptionsWithResources[A](options: A, resources: Seq[RocksObject])
 
-  def open(settings: DBSettings): RDB = open(settings, standaloneImport = false)
+  def open(settings: DBSettings): RDB = open(settings, standaloneImport = false, maxTotalWalSize = settings.rocksdb.maxTotalWalSize.longValue)
 
   // In-place updates on even one CF disable snapshots for the whole DB.
   def openForImport(settings: DBSettings, hasExtensions: Boolean): RDB =
-    open(settings, standaloneImport = !hasExtensions && settings.cleanupInterval.isEmpty)
+    open(settings, standaloneImport = !hasExtensions && settings.cleanupInterval.isEmpty, maxTotalWalSize = 0L)
 
-  private def open(settings: DBSettings, standaloneImport: Boolean): RDB = {
+  private def open(settings: DBSettings, standaloneImport: Boolean, maxTotalWalSize: Long): RDB = {
     val compactionDelays = settings.rocksdb.bottommostFileCompactionDelay
     val unknownFamilies  = compactionDelays.keySet -- CF.values.iterator.map(_.name)
     require(unknownFamilies.isEmpty, s"Unknown column families in bottommost-file-compaction-delay: ${unknownFamilies.toSeq.sorted.mkString(", ")}")
@@ -104,7 +107,7 @@ object RDB extends StrictLogging {
     incompatibleVersion(file.toPath).foreach(rejectVersion)
     logger.debug(s"Open DB at ${settings.directory}")
 
-    val dbOptions = createDbOptions(settings)
+    val dbOptions = createDbOptions(settings, maxTotalWalSize)
     val dbDir     = file.getAbsoluteFile
     dbDir.getParentFile.mkdirs()
 
@@ -124,7 +127,7 @@ object RDB extends StrictLogging {
           cache,
           settings.rocksdb.writeBufferSize,
           compactionDelays.getOrElse(cf.name, 0L),
-          tagFirst = cf != CF.ByHeight
+          cf = cf
         )
 
       cf match {
@@ -137,7 +140,8 @@ object RDB extends StrictLogging {
           result
         case CF.TxMeta =>
           val result = options(10.0, 2 << 10, txMetaCache)
-          result.options.optimizeForPointLookup(32).setDisableAutoCompactions(true)
+          // optimizeForPointLookup replaces the configured block cache and table factory.
+          result.options.setMemtableWholeKeyFiltering(true).setMemtablePrefixBloomSizeRatio(0.02).setDisableAutoCompactions(standaloneImport)
           result
         case CF.Tx         => options(10.0, 2 << 10, txCache)
         case CF.TxSnapshot => options(10.0, 2 << 10, txSnapshotCache)
@@ -201,19 +205,18 @@ object RDB extends StrictLogging {
     }
   }
 
-  /** Auto compactions are disabled for tx-meta, so every flush adds an L0 file and a point lookup may probe all of them. A manual full compaction
-    * merges them into the bottom level.
-    */
   def compactTxMeta(settings: DBSettings): Unit =
-    Using.resources(openExisting(settings), new CompactRangeOptions().setMaxSubcompactions(Runtime.getRuntime.availableProcessors())) {
-      (rdb, options) =>
-        val handle = rdb.txMetaHandle
-        // defs, not vals: re-read after compaction
-        def l0Files  = rdb.db.getProperty(handle, "rocksdb.num-files-at-level0")
-        def sstBytes = rdb.db.getProperty(handle, "rocksdb.total-sst-files-size")
-        logger.info(s"Compacting $TxMetaCF, $l0Files L0 files, $sstBytes bytes")
-        rdb.db.compactRange(handle, null, null, options)
-        logger.info(s"Compacted $TxMetaCF, $l0Files L0 files, $sstBytes bytes")
+    Using.resource(openExisting(settings))(rdb => compactTxMeta(rdb))
+
+  private[wavesplatform] def compactTxMeta(rdb: RDB): Unit =
+    Using.resource(new CompactRangeOptions().setMaxSubcompactions(Runtime.getRuntime.availableProcessors())) { options =>
+      val handle = rdb.txMetaHandle
+      // defs, not vals: re-read after compaction
+      def l0Files  = rdb.db.getProperty(handle, "rocksdb.num-files-at-level0")
+      def sstBytes = rdb.db.getProperty(handle, "rocksdb.total-sst-files-size")
+      logger.info(s"Compacting $TxMetaCF, $l0Files L0 files, $sstBytes bytes")
+      rdb.db.compactRange(handle, null, null, options)
+      logger.info(s"Compacted $TxMetaCF, $l0Files L0 files, $sstBytes bytes")
     }
 
   // open creates a missing DB, so a wrong config would make an offline tool silently work on a fresh empty one
@@ -230,7 +233,7 @@ object RDB extends StrictLogging {
       blockCache: Cache,
       writeBufferSize: SizeInBytes,
       bottommostFileCompactionDelay: Long,
-      tagFirst: Boolean
+      cf: CF
   ): OptionsWithResources[ColumnFamilyOptions] = {
     // RocksDB JNI has no dedicated setter for this option.
     val options =
@@ -243,7 +246,11 @@ object RDB extends StrictLogging {
       }
     val bloomFilter = new BloomFilter(bitsPerKey)
     // Cuts compaction output at the 2-byte key tag; meaningless when the key starts with a height instead
-    val sstPartitionerFactory = Option.when(tagFirst)(new SstPartitionerFixedPrefixFactory(2))
+    val sstPartitionerFactory = Option.when(cf != CF.ByHeight)(new SstPartitionerFixedPrefixFactory(2))
+
+    val prefixScans = cf == CF.Default || cf == CF.Api || cf == CF.DataCurrent
+    // Two bytes for the tag and eight for the address ID.
+    if (prefixScans) options.useCappedPrefixExtractor(10).setMemtablePrefixBloomSizeRatio(if (cf == CF.DataCurrent) 0.1 else 0.25)
 
     options
       .setTableFormatConfig(
@@ -251,7 +258,7 @@ object RDB extends StrictLogging {
           .setFilterPolicy(bloomFilter)
           .setOptimizeFiltersForMemory(true)
           .setCacheIndexAndFilterBlocks(true)
-          .setPinL0FilterAndIndexBlocksInCache(true)
+          .setPinL0FilterAndIndexBlocksInCache(prefixScans)
           .setFormatVersion(5)
           .setBlockSize(blockSize)
           .setBlockCache(blockCache)
@@ -266,20 +273,16 @@ object RDB extends StrictLogging {
       .setWriteBufferSize(writeBufferSize.longValue)
       .setCompactionStyle(CompactionStyle.LEVEL)
       .setLevelCompactionDynamicLevelBytes(true)
-      // Defines the prefix.
-      // Improves an iterator performance for keys with prefixes of 10 or more bytes.
-      // If specified key has less than 10 bytes: iterator finds the exact key for seek(key) and becomes invalid after next().
-      .useCappedPrefixExtractor(10)
-      .setMemtablePrefixBloomSizeRatio(0.25)
       .setCompressionType(CompressionType.LZ4_COMPRESSION)
     sstPartitionerFactory.foreach(options.setSstPartitionerFactory)
 
     OptionsWithResources(options, Seq(options, bloomFilter) ++ sstPartitionerFactory)
   }
 
-  private def createDbOptions(settings: DBSettings): OptionsWithResources[DBOptions] = {
+  private def createDbOptions(settings: DBSettings, maxTotalWalSize: Long): OptionsWithResources[DBOptions] = {
     val dbOptions = new DBOptions()
       .setCreateIfMissing(true)
+      .setMaxTotalWalSize(maxTotalWalSize)
       .setIncreaseParallelism(settings.rocksdb.parallelism)
       .setBytesPerSync(2 << 20)
       .setCreateMissingColumnFamilies(true)

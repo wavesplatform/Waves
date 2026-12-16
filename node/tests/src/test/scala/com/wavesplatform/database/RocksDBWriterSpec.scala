@@ -26,6 +26,32 @@ import org.rocksdb.{ReadOptions, RocksIterator}
 import scala.util.{Random, Using}
 
 class RocksDBWriterSpec extends FreeSpec with WithDomain {
+  "empty block indexes are absent and can be rolled back" in
+    withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
+      d.appendBlock()
+      d.appendBlock()
+      val height = H(d.solidStateHeight)
+      d.rdb.has(Keys.issuedAssets(height)) shouldBe false
+      d.rdb.has(Keys.updatedAssets(height)) shouldBe false
+      d.rdb.has(Keys.sponsorshipAssets(height)) shouldBe false
+      d.rdb.has(Keys.generatorBalances(height)) shouldBe false
+      d.rdb.get(Keys.issuedAssets(height)) shouldBe empty
+      d.rollbackTo(height.toInt - 1)
+      d.solidStateHeight shouldBe height.toInt - 1
+    }
+
+  "batch transaction lookup preserves missing positions and duplicate IDs" in
+    withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
+      val tx = TxHelpers.transfer(to = TxHelpers.secondAddress, amount = 100)
+      d.appendBlock(tx)
+      d.appendBlock()
+      val missing = ByteStr(Array.fill(32)(1.toByte))
+      val ids     = Seq(missing, tx.id(), missing, tx.id(), missing)
+      d.rocksDBWriter.transactionInfos(ids) shouldBe ids.map(d.rocksDBWriter.transactionInfo)
+      d.rocksDBWriter.transactionInfos(Seq(missing)) shouldBe Seq(None)
+      d.rocksDBWriter.transactionInfos(Nil) shouldBe empty
+    }
+
   "order fills archive the previous version only when replaced and survive rollback" in
     withDomain(RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
       import com.wavesplatform.transaction.Asset.Waves
@@ -38,7 +64,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       val sell                   = order(OrderType.SELL)
       def fill                   = TxHelpers.exchange(buy, sell, price = 1.waves)
       val current                = Keys.filledVolumeAndFee(buy.id())
-      def archive(h: Int)        = Keys.previousOrderFill(buy.id(), H(h), d.rdb.orderFillHistoryHandle)
+      def archive(h: Int)        = Keys.previousOrderFill(buy.id(), H(h))
 
       d.appendBlock(fill, fill)
       d.appendBlock(fill)
@@ -76,12 +102,12 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       val aid = getAddressId(d, recipient)
       d.rdb.has(Keys.assetHolder(issue.asset, aid)) shouldBe true
       d.rdb.readOnly { resource =>
-        val beforeRollback = BalanceDistribution.iterator(d.rdb, resource, issue.asset, 3, None)
+        val beforeRollback = BalanceDistribution.iterator(resource, issue.asset, 3, None)
         d.rollbackTo(2)
         beforeRollback.toMap shouldBe Map(issuer -> 60L, recipient -> 40L)
       }
       d.rdb.has(Keys.assetHolder(issue.asset, aid)) shouldBe false
-      d.rdb.has(Keys.assetBalanceAt(aid, issue.asset, H(3), d.rdb.assetBalanceHistoryHandle)) shouldBe false
+      d.rdb.has(Keys.assetBalanceAt(aid, issue.asset, H(3))) shouldBe false
       distribution(2) shouldBe Map(issuer -> 100L)
     }
 
@@ -95,7 +121,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
       d.appendBlock(write(1))
       d.appendBlock(write(2))
       d.appendBlock()
-      val key = Keys.data(getAddressId(d, address), "counter", d.rdb.dataCurrentHandle)
+      val key = Keys.data(getAddressId(d, address), "counter")
       d.rdb.db.get(key.keyBytes) shouldBe null
       d.rdb.get(key).entry shouldBe IntegerDataEntry("counter", 2)
       d.rollbackTo(2)
@@ -393,8 +419,8 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
         Explorer.checkAssetBalanceHistory(d.rdb)(message => fail(message))
 
         d.rdb.readWrite { rw =>
-          rw.delete(Keys.dataAt(getAddressId(d, bobAddress), dataKey, d.rdb.dataHistoryHandle)(H(4)))
-          rw.delete(Keys.assetBalanceAt(getAddressId(d, aliceAddress), issueTx.asset, H(4), d.rdb.assetBalanceHistoryHandle))
+          rw.delete(Keys.dataAt(getAddressId(d, bobAddress), dataKey)(H(4)))
+          rw.delete(Keys.assetBalanceAt(getAddressId(d, aliceAddress), issueTx.asset, H(4)))
         }
         val dataWarnings  = Seq.newBuilder[String]
         val assetWarnings = Seq.newBuilder[String]
@@ -534,12 +560,7 @@ class RocksDBWriterSpec extends FreeSpec with WithDomain {
     val addressIds = addresses.map(getAddressId(d, _))
     HistoricalKeyTags.foreach { keyTag =>
       withClue(s"$keyTag:") {
-        val cf = keyTag match {
-          case KeyTag.AssetBalanceHistory => Some(d.rdb.assetBalanceHistoryHandle)
-          case KeyTag.DataHistory         => Some(d.rdb.dataHistoryHandle)
-          case _                          => None
-        }
-        d.rdb.iterateOver(keyTag, cf) { e =>
+        d.rdb.iterateOver(keyTag) { e =>
           val (affectedHeight, affectedAddressIds) = getHeightAndAddressIds(keyTag, e)
           if (affectedAddressIds.exists(addressIds.contains)) {
             withClue(s"$addresses: ") {

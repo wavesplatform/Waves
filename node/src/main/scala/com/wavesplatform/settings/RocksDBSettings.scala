@@ -9,6 +9,7 @@ case class RocksDBSettings(
     txSnapshotCacheSize: SizeInBytes,
     apiCacheSize: SizeInBytes,
     writeBufferSize: SizeInBytes,
+    maxTotalWalSize: SizeInBytes,
     enableStatistics: Boolean,
     allowMmapReads: Boolean,
     parallelism: Int,

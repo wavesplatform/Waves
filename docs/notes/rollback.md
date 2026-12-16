@@ -22,11 +22,11 @@ Forcing a rollback below the safe height (by lowering the `SafeRollbackHeight` k
 Possible only with `cleanup-interval` off. Done once on testnet (2026-11, 7683 blocks back to 4336649, verified against the original state hashes):
 
 1. Pick the target T and list damaged keys: scan each `*History` keyspace for keys whose remaining heights are all above T, then keep those whose object existed at T (`AssetStaticInfo` issue height at or below T for assets, sponsorship and asset scripts; creation height for leases; first balance height of the address for address scripts). Because pruning keeps the newest entry below the threshold, a key with any surviving entry at or below T is intact. A target just before the damaged objects were issued often leaves nothing to repair: 5 assets were damaged at 4339234, none at 4336649.
-2. Dump `StateHash` for T+1 up to the last good height first; the rollback deletes them and they are the reference for the check in step 6. This needs `store-state-hashes` on in the original run.
+2. Dump `StateHash` for T+1 up to the last good height first; the rollback deletes them and they are the reference for the check in step 6.
 3. With the node stopped, put T into the `SafeRollbackHeight` key and call `RocksDBWriter.rollbackTo(T)`.
 4. Write `CarryFee(T)`: the sum of `BlockDiffer.computeTxFeeInfo(blockchain, tx, hasNg = true).carry` over block T's transactions, with the rolled-back writer as the blockchain. Check the computation first against carry fees still stored near the tip.
 5. Repair damaged keys, if any are left: an asset's volume at T is the sum of its holders' balances at T (balance history is intact); name, description and the reissuable flag can be copied from the oldest remaining entry only if no `UpdateAssetInfo` or non-reissuable reissue happened in between (the per-height `UpdatedAssets` lists show every update).
-6. Replay from T with `store-state-hashes = true` and compare the recomputed `StateHash` values with the dump. The block header `stateHash` check (light node fields) fails fast on a wrong carry fee or volume too, but only for keys the replayed blocks touch, so it is not a substitute for the dump.
+6. Replay from T and compare the recomputed `StateHash` values with the dump. The block header `stateHash` check (light node fields) fails fast on a wrong carry fee or volume too, but only for keys the replayed blocks touch, so it is not a substitute for the dump.
 
 ## Choosing max-rollback-depth
 

@@ -66,7 +66,7 @@ object RocksDBSeekForPrevBenchmark {
     val addressId: AddressId = AddressId(1L)
 
     val keyString                                = "key"
-    val currentDataKey: Array[Byte]              = Keys.data(addressId, keyString, rdb.dataCurrentHandle).keyBytes
+    val currentDataKey: Array[Byte]              = Keys.data(addressId, keyString).keyBytes
     val dataNodeKeyPrefix: Array[Byte]           = KeyTag.DataHistory.prefixBytes ++ addressId.toByteArray ++ keyString.getBytes
     def dataNodeKey(height: Height): Array[Byte] = dataNodeKeyPrefix ++ Ints.toByteArray(height.toInt)
 
