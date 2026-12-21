@@ -44,6 +44,18 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
   private def hearthFixture(name: String): ByteStr =
     ByteStr(Using.resource(getClass.getResourceAsStream(s"/hearth/$name"))(_.readAllBytes()))
 
+  // These captured v4 quotes have a 32-byte auth field, one PEM terminator and 70 spare buffer bytes.
+  private def canonicalV4(raw: ByteStr): ByteStr = {
+    val quote = raw.arr.dropRight(71)
+    val buf   = ByteBuffer.wrap(quote).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    raw.arr.takeRight(71) shouldBe new Array[Byte](71)
+    for (offset <- Seq(632, 766, 1254)) {
+      buf.getInt(offset) shouldBe quote.length - offset - 4 + 1
+      buf.putInt(offset, buf.getInt(offset) - 1)
+    }
+    ByteStr(quote)
+  }
+
   private val registrySource =
     Using.resource(getClass.getResourceAsStream("/hearth/collateral.ride"))(stream => new String(stream.readAllBytes(), UTF_8))
   private val registry = TestCompiler(V10).compileContract(registrySource)
@@ -676,7 +688,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         def timestamp = d.lastBlock.header.timestamp
         val period    = d.nextBlockPeriod.next.start.toInt.toLong
         d.commitForNextPeriod(defaultSigner)
-        val quote = hearthFixture("startboost/hearth-testnet.quote")
+        val quote = canonicalV4(hearthFixture("startboost/hearth-testnet.quote"))
         d.appendAndAssertSucceed(data(defaultSigner, Seq(BinaryDataEntry("quote", quote)), fee = 0.01.waves, version = 2, timestamp = timestamp))
         val challengeHeight = d.blockchain.height.toLong
         time.setTime(pckExpiry + 1L)
@@ -1022,8 +1034,9 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       }
     }
 
-    "reads the padded testnet quote and rejects nonzero trailing bytes" in {
-      val quote                           = hearthFixture("startboost/hearth-testnet.quote").arr
+    "requires exact quote and PEM lengths before resolving collateral" in {
+      val raw                             = hearthFixture("startboost/hearth-testnet.quote")
+      val quote                           = canonicalV4(raw).arr
       val root                            = fixture("root-cert.bin")
       val DcapQuote.Td10QuoteBody(report) = DcapQuote.parse(quote).explicitGet().body: @unchecked
       hex(report.userReportData) shouldBe
@@ -1031,10 +1044,12 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       val keys = TdxQuoteVerifier.collateralKeys(quote, root, crl.arr, on).explicitGet()
       java.util.HexFormat.of().formatHex(keys._1) shouldBe "b0c06f000000"
       keys._2 shouldBe "pckPlatform"
-      TdxQuoteVerifier.collateralKeys(quote ++ Array(1.toByte), root, crl.arr, on) should produce("Nonzero trailing quote bytes")
+      TdxQuoteVerifier.collateralKeys(raw.arr, root, crl.arr, on) should produce("Trailing quote bytes")
+      TdxQuoteVerifier.collateralKeys(raw.arr.dropRight(70), root, crl.arr, on) should produce("Invalid PCK certificate chain")
+      TdxQuoteVerifier.collateralKeys(quote, root.dropRight(1), crl.arr, on) should produce("Unexpected PCK root certificate")
     }
 
-    "verifies a maximum-size quote and collateral together" in {
+    "verifies maximum-size collateral and enforces the quote size limit" in {
       def artifact(name: String) = hearthFixture(s"max-collateral/$name").arr
       val at                     = Instant.parse("2026-11-25T00:00:00Z").toEpochMilli
       val quote                  = artifact("synthetic.quote")
@@ -1051,7 +1066,8 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       def verify(quoteSize: Int) =
         TdxQuoteVerifier.verify(java.util.Arrays.copyOf(quote, quoteSize), root, rootCrl, pckCrl, tcb, qe, at)
 
-      val report = verify(16384).explicitGet()
+      verify(16384) should produce("Trailing quote bytes")
+      val report = verify(quote.length).explicitGet()
       report.mrTd shouldBe ByteStr(quote.slice(184, 232))
       report.rtmr0 shouldBe ByteStr(quote.slice(376, 424))
       report.rtmr1 shouldBe ByteStr(quote.slice(424, 472))
@@ -1071,9 +1087,12 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         P256Curve.verify(sample(s"$name.json").arr, sample(s"$name.sig").arr, signerKey) shouldBe Right(true)
       }
       val reports = Seq("a", "b").map { vm =>
-        val report = TdxQuoteVerifier.verify(
-          sample(s"$vm.quote.bin").arr, root.arr, rootCrl.arr, sample("pck-crl.der").arr, sample("tcb.json").arr, sample("qe.json").arr, at
-        ).explicitGet()
+        val raw = sample(s"$vm.quote.bin")
+        def verify(input: Array[Byte]) =
+          TdxQuoteVerifier.verify(input, root.arr, rootCrl.arr, sample("pck-crl.der").arr, sample("tcb.json").arr, sample("qe.json").arr, at)
+        verify(raw.arr) should produce("Trailing quote bytes")
+        verify(raw.arr.dropRight(70)) should produce("Invalid PCK certificate chain")
+        val report = verify(canonicalV4(raw).arr).explicitGet()
         val doc = sample(s"$vm.mr-config.json")
         report.mrConfigId shouldBe ByteStr(configId(doc))
         (osMeasurement(report), report.rtmr3, report.mrConfigId, DstackMrConfig.parse(doc.arr).explicitGet())

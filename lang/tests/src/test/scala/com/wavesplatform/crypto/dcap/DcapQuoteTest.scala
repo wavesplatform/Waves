@@ -8,6 +8,8 @@ import com.wavesplatform.test.FreeSpec
   * of the same Intel quotes against the documented layout, not derived from DcapQuote itself.
   */
 class DcapQuoteTest extends FreeSpec {
+  private val v4 = v4Frame("quotev4.hex")
+
   "against real quote fixtures" - {
     "parses a v3 SGX quote" in {
       val quote = get(DcapQuote.parse(hexFile("quotev3.hex")))
@@ -37,9 +39,14 @@ class DcapQuoteTest extends FreeSpec {
       quote.signature.qeReportBodyMessage.arr.length shouldBe 384
     }
 
-    "parses a v4 TDX TD 1.0 quote embedded in a larger buffer" in {
-      // Trailing bytes past the declared signature length are ignored; only bytes inside the signature frame count.
-      val quote = get(DcapQuote.parse(hexFile("quotev4.hex")))
+    "requires exactly one quote even when the rest of the buffer is zero" in {
+      val padded = hexFile("quotev4.hex")
+      for (input <- Seq(padded, v4 :+ 0.toByte, v4 :+ 1.toByte, v4 ++ v4))
+        DcapQuote.parse(input) shouldBe Left("Trailing quote bytes")
+    }
+
+    "parses the v4 TDX TD 1.0 quote extracted from a larger buffer" in {
+      val quote = get(DcapQuote.parse(v4))
 
       quote.header.version shouldBe 4
       quote.header.teeType shouldBe DcapQuote.TdxTeeType
@@ -82,7 +89,6 @@ class DcapQuoteTest extends FreeSpec {
   }
 
   "structural rejection" - {
-    val v4 = hexFile("quotev4.hex")
 
     "rejects a buffer shorter than the header" in {
       DcapQuote.parse(v4.take(10)) shouldBe a[Left[?, ?]]
@@ -116,13 +122,22 @@ class DcapQuoteTest extends FreeSpec {
       DcapQuote.parse(mutated) shouldBe a[Left[?, ?]]
     }
 
-    "rejects a declared signature length shorter or longer than the actual signature" in {
-      val signatureLengthOffset = 632
-      val declaredLength        = readU32LE(v4, signatureLengthOffset)
-      for (delta <- Seq(-1, 1)) {
-        val mutated = v4.clone()
-        writeU32LE(mutated, signatureLengthOffset, declaredLength + delta)
-        DcapQuote.parse(mutated) shouldBe a[Left[?, ?]]
+    "rejects truncated, oversized and overflowing signature and certification lengths" in {
+      for (offset <- Seq(632, 766, 1254)) {
+        val size = readU32LE(v4, offset)
+        for (invalid <- Seq(0, size - 1, size + 1, Int.MaxValue, Int.MinValue, -1)) {
+          val mutated = v4.clone()
+          writeU32LE(mutated, offset, invalid)
+          withClue(s"offset $offset, size $invalid ") { DcapQuote.parse(mutated).isLeft shouldBe true }
+        }
+      }
+    }
+
+    "rejects zero padding inside either enclosing frame" in {
+      for (offsets <- Seq(Seq(632), Seq(632, 766))) {
+        val padded = v4 :+ 0.toByte
+        offsets.foreach(offset => writeU32LE(padded, offset, readU32LE(v4, offset) + 1))
+        DcapQuote.parse(padded).isLeft shouldBe true
       }
     }
   }

@@ -114,7 +114,7 @@ object DcapQuote {
       body   <- readBody(r, header)
       isvSignedMessage = ByteStr(bytes.slice(0, r.position))
       signature <- readSignature(r, header.version)
-      _         <- Either.raiseUnless(bytes.iterator.drop(r.position).forall(_ == 0))("Nonzero trailing quote bytes")
+      _         <- Either.raiseUnless(r.remaining == 0)("Trailing quote bytes")
     } yield Quote(header, body, signature, isvSignedMessage)
   }
 

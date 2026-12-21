@@ -32,7 +32,7 @@ class HearthDcapBenchmark {
   private lazy val largeCrls = Seq(largeCrl)
   private lazy val pcsKey = P256Curve.validateCertChainOffline(largeChain, largeCrls, collateralTime).explicitGet()
 
-  private lazy val quote = java.util.Arrays.copyOf(fixture("max-collateral/synthetic.quote"), 16384)
+  private lazy val quote = fixture("max-collateral/synthetic.quote")
   private lazy val pckCrl = fixture("max-collateral/pck-crl.der")
   private lazy val qeBody = fixture("max-collateral/qe.body.json")
 

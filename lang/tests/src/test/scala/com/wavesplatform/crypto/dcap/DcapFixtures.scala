@@ -3,8 +3,7 @@ package com.wavesplatform.crypto.dcap
 import com.fasterxml.jackson.databind.JsonNode
 import com.wavesplatform.common.state.ByteStr
 
-import java.io.ByteArrayInputStream
-import java.security.cert.{CertificateFactory, X509Certificate}
+import java.security.cert.X509Certificate
 import java.util.HexFormat
 import scala.util.Using
 
@@ -25,13 +24,20 @@ private[dcap] object DcapFixtures {
 
   def get[A](result: Either[String, A]): A = result.fold(e => throw new IllegalStateException(e), identity)
 
-  lazy val testnetQuote: DcapQuote.Quote = get(DcapQuote.parse(hexFile("testnet-startboost-51018.hex")))
-
-  def pckTcb(quote: DcapQuote.Quote): PckTcb = {
-    val leaf = CertificateFactory
-      .getInstance("X.509")
-      .generateCertificate(new ByteArrayInputStream(quote.signature.certData.certData.arr))
-      .asInstanceOf[X509Certificate]
-    get(PckCertificate.tcb(leaf))
+  // Extract the declared v4 frame from the original fixed-size capture buffers.
+  def v4Frame(name: String): Array[Byte] = {
+    val raw    = hexFile(name)
+    val length = java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(632)
+    raw.take(636 + length)
   }
+
+  lazy val testnetQuote: DcapQuote.Quote = get(DcapQuote.parse(v4Frame("testnet-startboost-51018.hex")))
+
+  def terminatedChain(quote: DcapQuote.Quote): Vector[X509Certificate] = {
+    val pem = quote.signature.certData.certData.arr
+    require(pem.last == 0)
+    get(PckCertificateChain.parse(pem.dropRight(1)))
+  }
+
+  def pckTcb(quote: DcapQuote.Quote): PckTcb = get(PckCertificate.tcb(terminatedChain(quote).head))
 }
