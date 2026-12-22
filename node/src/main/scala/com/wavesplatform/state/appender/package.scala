@@ -351,7 +351,7 @@ package object appender {
 
   /** @param acceptedConflicts
     *   conflicts the liquid block already carries, which NG's generator set has dropped. Only these are exempt from the balance check since
-    *   [[com.wavesplatform.features.BlockchainFeatures.FinalityImprovements]] or [[com.wavesplatform.features.BlockchainFeatures.RideV10]]; before either, the exemption tested the voting being
+    *   [[com.wavesplatform.features.BlockchainFeatures.FinalityImprovements]]. Before activation, the exemption tested the voting being
     *   validated, so it covered every conflict.
     */
   def validateFinalizationVoting(

@@ -220,12 +220,18 @@ object Blockchain {
       blockchain.activatedFeatures.get(feature.id).exists(_ <= Height(height))
 
     def isFinalityImprovementsActivated(height: Int = blockchain.height): Boolean =
-      isFeatureActivated(BlockchainFeatures.FinalityImprovements, height) || isFeatureActivated(BlockchainFeatures.RideV10, height)
+      isFeatureActivated(BlockchainFeatures.FinalityImprovements, height)
 
     def activatedFeaturesAt(height: Int): Set[Short] =
       blockchain.activatedFeatures.collect {
         case (featureId, activationHeight) if Height(height) >= activationHeight => featureId
       }.toSet
+
+    def featuresToVote(supported: Seq[Short]): Seq[Short] = {
+      val preActivated = blockchain.settings.functionalitySettings.preActivatedFeatures.keySet
+      val excluded     = blockchain.approvedFeatures.keySet ++ preActivated ++ activatedFeaturesAt(blockchain.height)
+      supported.filter(BlockchainFeatures.implemented).filterNot(excluded).sorted
+    }
 
     def featureStatus(feature: Short, height: Int): BlockchainFeatureStatus =
       if (blockchain.activatedFeatures.get(feature).exists(_ <= Height(height))) BlockchainFeatureStatus.Activated
@@ -283,9 +289,7 @@ object Blockchain {
     def strictEthSignatureChecks: Boolean =
       Seq(
         BlockchainFeatures.DeterministicFinality,
-        BlockchainFeatures.AdjustedBlockRewardDistribution,
-        BlockchainFeatures.FinalityImprovements,
-        BlockchainFeatures.RideV10
+        BlockchainFeatures.AdjustedBlockRewardDistribution
       )
         .exists(isFeatureActivated(_))
 

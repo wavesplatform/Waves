@@ -4,10 +4,11 @@ import com.wavesplatform.block.Block
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.features.BlockchainFeatureStatus
+import com.wavesplatform.features.BlockchainFeatures.{DeterministicFinality, FinalityImprovements}
 import com.wavesplatform.history
 import com.wavesplatform.history.Domain.BlockchainUpdaterExt
 import com.wavesplatform.state.*
-import com.wavesplatform.test.DomainPresets.RideV6
+import com.wavesplatform.test.DomainPresets.{RideV6, WavesSettingsOps}
 import com.wavesplatform.test.{FreeSpec, HasSecurityManager}
 import com.wavesplatform.utils.UnsupportedFeature
 import org.scalactic.source.Position
@@ -76,6 +77,38 @@ class BlockchainUpdaterTest extends FreeSpec with HistoryTest with WithDomain wi
     b.featureStatus(1, 3 * ApprovalPeriod) shouldBe BlockchainFeatureStatus.Activated
     b.featureStatus(2, 3 * ApprovalPeriod) shouldBe BlockchainFeatureStatus.Activated
     b.featureStatus(3, 3 * ApprovalPeriod) shouldBe BlockchainFeatureStatus.Undefined
+  }
+
+  "voting for feature 27 schedules finality until the approval is rolled back" in {
+    withDomain(WavesSettings.configure(_.copy(featureCheckBlocksPeriod = 3, blocksForFeatureActivation = 2))) { d =>
+      val b = d.blockchainUpdater
+      d.appendBlock(genesisBlock)
+      (1 to 2).foreach(_ => d.appendBlock(getNextTestBlockWithVotes(b, Seq(FinalityImprovements.id))))
+
+      b.featureActivationHeight(DeterministicFinality) shouldBe Some(Height(6))
+      d.appendBlock(getNextTestBlock(b))
+      b.featureActivationHeight(DeterministicFinality) shouldBe Some(Height(6))
+      b.supportsFinalizationVoting(5) shouldBe false
+      b.supportsFinalizationVoting(6) shouldBe true
+
+      b.removeAfter(genesisBlock.id()).explicitGet()
+      b.featureActivationHeight(DeterministicFinality) shouldBe None
+    }
+  }
+
+  "a vote can activate finality before a scheduled feature 27" in {
+    val settings = WavesSettings
+      .configure(_.copy(featureCheckBlocksPeriod = 3, blocksForFeatureActivation = 2))
+      .setFeaturesHeight(FinalityImprovements -> 9)
+    withDomain(settings) { d =>
+      val b = d.blockchainUpdater
+      d.appendBlock(genesisBlock)
+      (1 to 2).foreach(_ => d.appendBlock(getNextTestBlockWithVotes(b, Seq(DeterministicFinality.id))))
+
+      b.featureActivationHeight(DeterministicFinality) shouldBe Some(Height(6))
+      d.appendBlock(getNextTestBlock(b))
+      b.featureActivationHeight(DeterministicFinality) shouldBe Some(Height(6))
+    }
   }
 
   "features rollback with block rollback" in withDomain(WavesSettings) { domain =>

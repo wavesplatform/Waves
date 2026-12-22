@@ -108,7 +108,7 @@ object DomainPresets {
   val TransactionStateSnapshot: WavesSettings = BlockRewardDistribution.addFeatures(BlockchainFeatures.LightNode)
 
   val DeterministicFinality: WavesSettings = TransactionStateSnapshot.addFeatures(BlockchainFeatures.DeterministicFinality)
-  val FinalityImprovements: WavesSettings  = DeterministicFinality.addFeatures(BlockchainFeatures.FinalityImprovements)
+  val FinalityImprovements: WavesSettings  = TransactionStateSnapshot.addFeatures(BlockchainFeatures.FinalityImprovements)
 
   val AdjustedBlockRewardDistribution: WavesSettings =
     DeterministicFinality.addFeatures(BlockchainFeatures.AdjustedBlockRewardDistribution)
@@ -124,7 +124,7 @@ object DomainPresets {
       case V7  => BlockRewardDistribution
       case V8  => TransactionStateSnapshot
       case V9  => DeterministicFinality
-      case V10 => DeterministicFinality.addFeatures(BlockchainFeatures.RideV10)
+      case V10 => FinalityImprovements
     }
 
   def mostRecent: WavesSettings = RideV6

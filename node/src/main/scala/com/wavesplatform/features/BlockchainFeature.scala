@@ -1,5 +1,7 @@
 package com.wavesplatform.features
 
+import com.wavesplatform.state.Height
+
 case class BlockchainFeature(id: Short, description: String)
 
 object BlockchainFeatures {
@@ -30,10 +32,7 @@ object BlockchainFeatures {
   val EcrecoverFix                    = BlockchainFeature(24, "ecrecover fix")
   val DeterministicFinality           = BlockchainFeature(25, "Deterministic Finality & RIDE V9")
   val AdjustedBlockRewardDistribution = BlockchainFeature(26, "Adjusted Block Reward Distribution")
-  val FinalityImprovements            = BlockchainFeature(27, "Finality Improvements")
-
-  val RideV10   = BlockchainFeature(28, "Ride V10")
-  val WorkBoost = BlockchainFeature(29, "Work Boost")
+  val FinalityImprovements            = BlockchainFeature(27, "Finality Improvements, Ride V10 and Work Boost")
 
   // Not exposed
   val LeaseExpiration         = BlockchainFeature(30, "Lease Expiration")
@@ -69,12 +68,17 @@ object BlockchainFeatures {
     EcrecoverFix,
     DeterministicFinality,
     AdjustedBlockRewardDistribution,
-    FinalityImprovements,
-    RideV10,
-    WorkBoost
+    FinalityImprovements
   ).map(f => f.id -> f).toMap
 
   val implemented: Set[Short] = dict.keySet
 
   def feature(id: Short): Option[BlockchainFeature] = dict.get(id)
+
+  // Derive finality on read so rolling back feature 27 restores the independent activation of 25.
+  def withFinality(features: Map[Short, Height]): Map[Short, Height] =
+    features.get(FinalityImprovements.id) match {
+      case Some(height) if features.get(DeterministicFinality.id).forall(_ > height) => features.updated(DeterministicFinality.id, height)
+      case _                                                                         => features
+    }
 }

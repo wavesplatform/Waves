@@ -65,7 +65,7 @@ class GenerationPeriodFunctionsTest extends FreeSpec with WithDomain {
     }
 
     "returns unit below the deterministic finality activation height and for heights beyond Int" in withDomain(
-      settings.setFeaturesHeight(BlockchainFeatures.DeterministicFinality -> 3),
+      settings.setFeaturesHeight(BlockchainFeatures.FinalityImprovements -> 3),
       balances
     ) { d =>
       d.appendBlock()

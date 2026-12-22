@@ -687,9 +687,12 @@ class SetScriptTransactionDiffTest extends PropSpec with WithDomain {
       d.appendBlockE(TxHelpers.setScript(sender, script)) should produce(s"${DeterministicFinality.description} feature has not been activated yet")
     }
 
-    Seq(DomainPresets.DeterministicFinality, DomainPresets.TransactionStateSnapshot.addFeatures(FinalityImprovements)).foreach { settings =>
+    Seq(
+      DomainPresets.DeterministicFinality -> V9,
+      DomainPresets.TransactionStateSnapshot.addFeatures(FinalityImprovements) -> V10
+    ).foreach { case (settings, version) =>
       withDomain(settings, AddrWithBalance.enoughBalances(sender)) { d =>
-        d.blockchain.actualRideVersion shouldBe V9
+        d.blockchain.actualRideVersion shouldBe version
         d.appendAndAssertSucceed(TxHelpers.setScript(sender, script))
       }
     }
@@ -703,7 +706,7 @@ class SetScriptTransactionDiffTest extends PropSpec with WithDomain {
 
     withDomain(DomainPresets.DeterministicFinality, AddrWithBalance.enoughBalances(sender)) { d =>
       d.blockchain.actualRideVersion shouldBe V9
-      d.appendBlockE(TxHelpers.setScript(sender, script)) should produce(s"${RideV10.description} feature has not been activated yet")
+      d.appendBlockE(TxHelpers.setScript(sender, script)) should produce(s"${FinalityImprovements.description} feature has not been activated yet")
     }
 
     withDomain(DomainPresets.settingsForRide(V10), AddrWithBalance.enoughBalances(sender)) { d =>

@@ -679,7 +679,8 @@ class BlockchainUpdaterImpl(
   }
 
   override def activatedFeatures: Map[Short, Height] = readLock {
-    (newlyApprovedFeatures.view.mapValues(h => h + functionalitySettings.activationWindowSize(height)) ++ rocksdb.activatedFeatures).toMap
+    val scheduled = newlyApprovedFeatures.view.mapValues(h => h + functionalitySettings.activationWindowSize(height))
+    BlockchainFeatures.withFinality((scheduled ++ rocksdb.explicitFeatureActivations).toMap)
   }
 
   override def featureVotes(height: Height): Map[Short, Int] = readLock {

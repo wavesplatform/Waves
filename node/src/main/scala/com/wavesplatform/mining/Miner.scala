@@ -257,13 +257,7 @@ class MinerImpl(
 
   private def blockFeatures(blockchain: Blockchain, version: Byte): Seq[Short] =
     if (version <= PlainBlockVersion) Nil
-    else {
-      val exclude = blockchain.approvedFeatures.keySet ++ settings.blockchainSettings.functionalitySettings.preActivatedFeatures.keySet
-      settings.featuresSettings.supported
-        .filterNot(exclude)
-        .filter(BlockchainFeatures.implemented)
-        .sorted
-    }
+    else blockchain.featuresToVote(settings.featuresSettings.supported)
 
   private def blockRewardVote(version: Byte): Long =
     if (version < RewardBlockVersion) -1L

@@ -29,7 +29,7 @@ object WorkBoost {
     */
   def at(blockchain: Blockchain, height: Height): (Address, Long) => Long = {
     val context =
-      if (!blockchain.isFeatureActivated(BlockchainFeatures.WorkBoost, height.toInt + 1)) None
+      if (!blockchain.isFeatureActivated(BlockchainFeatures.FinalityImprovements, height.toInt + 1)) None
       else
         for {
           registry   <- registryAddress(blockchain)
