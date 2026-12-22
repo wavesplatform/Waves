@@ -1,0 +1,18 @@
+{
+  funcs: [
+    {
+      name: "generationPeriod"
+      params: [ "Int" ]
+      doc: "Returns the first and last height of the generation period containing the height, or unit before deterministic finality is active at that height."
+      paramsDoc: [ "Block height." ]
+      complexity: 5
+    }
+    {
+      name: "isCommittedGenerator"
+      params: [ "Address", "Int" ]
+      doc: "Checks whether the address committed to generate blocks in the generation period containing the height. Returns false for heights outside the current and next periods."
+      paramsDoc: [ "Generator address.", "Any height in the current or next generation period." ]
+      complexity: 10
+    }
+  ]
+}

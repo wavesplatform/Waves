@@ -1,0 +1,15 @@
+{
+  types: [
+    {
+      name: TdxQuoteReport
+      fields: [
+        { name: "reportData", type: "ByteVector" }
+        { name: "mrTd", type: "ByteVector" }
+        { name: "rtmr0", type: "ByteVector" }
+        { name: "rtmr1", type: "ByteVector" }
+        { name: "rtmr2", type: "ByteVector" }
+        { name: "mrConfigId", type: "ByteVector" }
+      ]
+    }
+  ]
+}

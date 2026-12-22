@@ -52,6 +52,8 @@ package object utils {
     override def addressFromPublicKey(publicKey: ByteStr): Either[String, Address]                               = ???
     override def accountScript(addressOrAlias: Recipient): Option[Script]                                        = ???
     override def calculateDelay(gt: ByteStr, b: Long): Long                                                      = ???
+    override def generationPeriod(h: Int): Option[(start: Int, end: Int)]                                        = ???
+    override def isCommittedGenerator(g: ByteStr, p: Int): Boolean                                               = ???
     override def callScript(
         dApp: Address,
         func: String,

@@ -32,7 +32,11 @@ object GeneratingBalanceProvider {
     val height = blockId.flatMap(blockchain.heightOf).getOrElse(blockchain.height)
     val depth  = if (height >= blockchain.settings.functionalitySettings.generationBalanceDepthFrom50To1000AfterHeight) SecondDepth else FirstDepth
 
+    // Work entries are read at the reference, like the effective balance, never from later microblocks.
+    val boost                     = WorkBoost.at(blockId.fold(blockchain)(blockchain.stateAt), Height(height))
+    def boosted(address: Address) = boost(address, blockchain.effectiveBalance(address, depth, blockId))
+
     val maybeChallengedMiner = blockchain.blockHeader(height + 1).flatMap(_.header.challengedHeader).map(_.generator.toAddress)
-    blockchain.effectiveBalance(account, depth, blockId) + maybeChallengedMiner.map(blockchain.effectiveBalance(_, depth, blockId)).getOrElse(0L)
+    boosted(account) + maybeChallengedMiner.map(boosted).getOrElse(0L)
   }
 }

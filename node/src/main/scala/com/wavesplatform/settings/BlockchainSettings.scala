@@ -86,7 +86,8 @@ case class FunctionalitySettings(
     generationPeriodLength: Int = 1000,
     enforceEthTxValidationAfter: Int = 0,
     sponsoredInvokeFeeFixHeight: Int = 0,
-    liquidGeneratingBalanceFixHeight: Int = 0
+    liquidGeneratingBalanceFixHeight: Int = 0,
+    hearthRegistryAddress: Option[String] = None
 ) {
   val allowLeasedBalanceTransferUntilHeight: Int              = blockVersion3AfterHeight
   val allowTemporaryNegativeUntil: Long                       = lastTimeBasedForkParameter
@@ -102,6 +103,8 @@ case class FunctionalitySettings(
     xtnBuybackAddress.traverse(Address.fromString(_)).leftMap(_ => "Incorrect xtn-buyback-address")
   lazy val unitsRegistryAddressParsed: Either[String, Option[Address]] =
     unitsRegistryAddress.traverse(Address.fromString(_)).leftMap(_ => "Incorrect units-registry-address")
+  lazy val hearthRegistryAddressParsed: Either[String, Option[Address]] =
+    hearthRegistryAddress.traverse(Address.fromString(_)).leftMap(_ => "Incorrect hearth-registry-address")
 
   require(featureCheckBlocksPeriod > 0, "feature-check-blocks-period must be greater than 0")
   require(

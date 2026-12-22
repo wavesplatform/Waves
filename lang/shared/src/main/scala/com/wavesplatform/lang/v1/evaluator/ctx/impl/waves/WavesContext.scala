@@ -96,6 +96,9 @@ object WavesContext {
   private def fromV8Funcs(proofsEnabled: Boolean, ds: DirectiveSet, typeDefs: Map[String, FINAL]) =
     fromV5Funcs(proofsEnabled, ds, typeDefs) :+ calculateDelay
 
+  private def fromV10Funcs(proofsEnabled: Boolean, ds: DirectiveSet, typeDefs: Map[String, FINAL]) =
+    fromV8Funcs(proofsEnabled, ds, typeDefs) ++ Array(generationPeriodF, isCommittedGeneratorF)
+
   private def selfCallFunctions(v: StdLibVersion) =
     Array(
       getIntegerFromStateSelfF,
@@ -126,7 +129,8 @@ object WavesContext {
         case V3           => fromV3Funcs(proofsEnabled, version, typeDefs) ++ balanceV123Functions
         case V4           => fromV4Funcs(proofsEnabled, version, typeDefs)
         case V5 | V6 | V7 => fromV5Funcs(proofsEnabled, ds, typeDefs)
-        case _            => fromV8Funcs(proofsEnabled, ds, typeDefs)
+        case V8 | V9      => fromV8Funcs(proofsEnabled, ds, typeDefs)
+        case _            => fromV10Funcs(proofsEnabled, ds, typeDefs)
       }
     commonFuncs ++ versionSpecificFuncs
   }
