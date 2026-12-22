@@ -102,23 +102,26 @@ object Exporter extends ScorexLogging {
     var exportedBlocksBytes    = 0L
     var exportedSnapshotsBytes = 0L
 
-    new BlockSnapshotIterator(rdb, height, exportSnapshots).asScala.foreach { case (h, meta, txs, txSnapshots) =>
-      val txCount = txs.length
-      if (exportSnapshots && txCount != txSnapshots.length)
-        throw new RuntimeException(
-          s"${txSnapshots.length} snapshot(s) don't match $txCount transaction(s) on height $h, data is corrupted"
-        )
-      exportedBlocksBytes += IO.writeLengthPrefixed(blocksStream, blockBytes(h, meta, txs, legacy))
-      snapshotsStream.foreach { output =>
-        exportedSnapshotsBytes += IO.exportBlockTxSnapshots(output, txSnapshots)
-      }
+    val blocks = new BlockSnapshotIterator(rdb, height, exportSnapshots)
+    try
+      blocks.asScala.foreach { case (h, meta, txs, txSnapshots) =>
+        val txCount = txs.length
+        if (exportSnapshots && txCount != txSnapshots.length)
+          throw new IllegalStateException(
+            s"Found ${txSnapshots.length} snapshots for $txCount transactions at height $h. Export requires waves.db.store-transaction-state-snapshots = true during sync."
+          )
+        exportedBlocksBytes += IO.writeLengthPrefixed(blocksStream, blockBytes(h, meta, txs, legacy))
+        snapshotsStream.foreach { output =>
+          exportedSnapshotsBytes += IO.exportBlockTxSnapshots(output, txSnapshots)
+        }
 
-      if (h % math.max(1, height / 10) == 0) {
-        log.info(
-          s"$h blocks exported, ${humanReadableSize(exportedBlocksBytes)} written for blocks${snapshotsLogInfo(exportSnapshots, exportedSnapshotsBytes)}"
-        )
+        if (h % math.max(1, height / 10) == 0) {
+          log.info(
+            s"$h blocks exported, ${humanReadableSize(exportedBlocksBytes)} written for blocks${snapshotsLogInfo(exportSnapshots, exportedSnapshotsBytes)}"
+          )
+        }
       }
-    }
+    finally blocks.closeResources()
     (exportedBlocksBytes, exportedSnapshotsBytes)
   }
 
@@ -151,15 +154,16 @@ object Exporter extends ScorexLogging {
     val blockMetaIterator: DataIterator[BlockMeta] =
       new DataIterator[BlockMeta](
         rdb.db,
-        rdb.db.getDefaultColumnFamily,
+        rdb.byHeightHandle,
         KeyTag.BlockInfoAtHeight.prefixBytes,
-        readBlockMeta
+        readBlockMeta,
+        heightFirst = true
       )
     val txIterator: DataIterator[TransactionData] = {
       val prefixBytes = KeyTag.NthTransactionInfoAtHeight.prefixBytes
       new DataIterator(
         rdb.db,
-        rdb.txHandle.handle,
+        rdb.txHandle,
         prefixBytes,
         TransactionData.parseFrom
       )
@@ -168,7 +172,7 @@ object Exporter extends ScorexLogging {
       val prefixBytes = KeyTag.NthTransactionStateSnapshotAtHeight.prefixBytes
       new DataIterator(
         rdb.db,
-        rdb.txSnapshotHandle.handle,
+        rdb.txSnapshotHandle,
         prefixBytes,
         identity
       )
@@ -208,14 +212,8 @@ object Exporter extends ScorexLogging {
             }
           } else Seq.empty
           (h, meta, txs, snapshots)
-        } else {
-          closeResources()
-          endOfData()
-        }
-      } else {
-        closeResources()
-        endOfData()
-      }
+        } else endOfData()
+      } else endOfData()
     }
 
     def closeResources(): Unit = {
@@ -229,7 +227,8 @@ object Exporter extends ScorexLogging {
       db: RocksDB,
       cfHandle: ColumnFamilyHandle,
       prefixBytes: Array[Byte],
-      parseDataF: Array[Byte] => A
+      parseDataF: Array[Byte] => A,
+      heightFirst: Boolean = false // keys are height ++ tag, mixed with other tags, as in the by-height column family
   ) extends AbstractIterator[(Int, A)] {
     private val snapshot = db.getSnapshot
     // Each block is read once: caching it only churns the LRU cache, and a large readahead replaces a pread per (small) data block.
@@ -241,17 +240,23 @@ object Exporter extends ScorexLogging {
       .setTotalOrderSeek(true)
     private val dbIterator = db.newIterator(cfHandle, readOptions)
 
-    // Keys are the prefix followed by the height; `key()` copies over JNI, so it's read once.
+    // Keys are the prefix followed by the height (or the reverse when heightFirst); `key()` copies over JNI, so it's read once.
+    private val tagOffset = if (heightFirst) Ints.BYTES else 0
+    private val hOffset   = if (heightFirst) 0 else prefixBytes.length
     private def hasPrefix(key: Array[Byte]): Boolean =
-      key.length >= prefixBytes.length && java.util.Arrays.equals(key, 0, prefixBytes.length, prefixBytes, 0, prefixBytes.length)
+      key.length >= tagOffset + prefixBytes.length &&
+        java.util.Arrays.equals(key, tagOffset, tagOffset + prefixBytes.length, prefixBytes, 0, prefixBytes.length)
 
-    dbIterator.seek(prefixBytes)
+    if (heightFirst) dbIterator.seekToFirst() else dbIterator.seek(prefixBytes)
 
     @tailrec
     override final def computeNext(): (Int, A) = {
       val key = if (dbIterator.isValid) dbIterator.key() else null
-      if (key != null && hasPrefix(key)) {
-        val p = prefixBytes.length
+      if (key != null && heightFirst && !hasPrefix(key)) {
+        dbIterator.next()
+        computeNext()
+      } else if (key != null && hasPrefix(key)) {
+        val p = hOffset
         if (key.length < p + Ints.BYTES) throw new IllegalStateException(s"Corrupted key without a height: ${HexFormat.of().formatHex(key)}")
         val h = Ints.fromBytes(key(p), key(p + 1), key(p + 2), key(p + 3))
         if (h > 1) {
@@ -262,16 +267,13 @@ object Exporter extends ScorexLogging {
           dbIterator.next()
           computeNext()
         }
-      } else {
-        closeResources()
-        endOfData()
-      }
+      } else endOfData()
     }
 
     def closeResources(): Unit = {
-      snapshot.close()
-      readOptions.close()
       dbIterator.close()
+      readOptions.close()
+      db.releaseSnapshot(snapshot)
     }
   }
 

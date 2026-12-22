@@ -18,7 +18,7 @@ Acceptance is contract compliance, not technical quality. If the diff is ugly bu
 
    c. **None resolved** -> emit `Blocked` (no contract available, cannot judge acceptance). Do not infer.
 
-2. Read the diff (`git diff origin/version-1.6.x...HEAD` or `gh pr diff <N>`).
+2. Read the diff (`git diff origin/version-1.7.x...HEAD` or `gh pr diff <N>`).
 
 3. Compare scope along three axes and emit a finding for every mismatch:
 

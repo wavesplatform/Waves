@@ -2,7 +2,7 @@
   "name": "@waves/ride-js",
   "version": "3.0.0",
   "description": "Js compiler for Ride - Waves smart contract language.",
-  "packageManager": "pnpm@11.5.2",
+  "packageManager": "pnpm@12.30.1",
   "main": "dist/index.js",
   "typings": "src/index.d.ts",
   "types": "src/index.d.ts",
@@ -41,18 +41,18 @@
   },
   "homepage": "https://github.com/wavesplatform/Waves#readme",
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.19.5",
     "node-polyfill-webpack-plugin": "^4.1.0",
-    "prettier": "3.10.1",
-    "typescript": "^5.9.3",
-    "vitest": "^4.1.12",
-    "webpack": "^5.112.2",
-    "webpack-cli": "^6.0.1"
+    "prettier": "3.10.3",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "webpack": "^5.114.1",
+    "webpack-cli": "^7.3.3"
   },
   "dependencies": {
     "@noble/post-quantum": "0.7.1",
     "@waves/ts-lib-crypto": "^1.5.3",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "buffer": "^6.0.3"
   }
 }

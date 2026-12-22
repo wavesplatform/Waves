@@ -100,21 +100,36 @@ class CommonAccountApiSpec extends FreeSpec with WithDomain with BlocksTransacti
   }
 
   "Waves distribution" - {
-    "height is taken into account" in pending
-    "balances only present in diff are not ignored" in pending
+    "merges liquid transfers once at the current height and paginates persisted balances" in
+      withDomain(DomainPresets.RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
+        val sender = TxHelpers.defaultAddress
+        val recipient = TxHelpers.secondAddress
+        val genesisMiner = d.lastBlock.header.generator.toAddress
+        val initial = List(sender, genesisMiner).map(a => a -> d.balance(a))
+        d.appendBlock(TxHelpers.transfer(amount = 2.waves))
+        def distribution(height: Int) = d.assetsApi.wavesDistribution(height, None).toListL.runSyncUnsafe()
+        distribution(1) should contain theSameElementsAs initial
+        distribution(2) should contain theSameElementsAs List(sender, genesisMiner, recipient).map(a => a -> d.balance(a))
+        d.appendBlock()
+        val persisted = distribution(2)
+        d.assetsApi.wavesDistribution(2, Some(persisted.head._1)).toListL.runSyncUnsafe() shouldBe persisted.tail
+      }
+
     "ignores zero balances" in pending
-    "diff is ignored when height is less than blockchain height" in pending
-    "diff is applied when height matches blockchain height" in pending
   }
 
   "Asset distribution" - {
     "works for NFT" in pending
-    "balances only present in diff are not ignored" in pending
-    "ignores zero balances" in pending
-    "returns balances only for requested asset" in pending
-    "height is taken into account" in pending
-    "diff is ignored when height is less than blockchain height" in pending
-    "diff is applied when height matches blockchain height" in pending
+
+    "applies only the requested asset's liquid balances and omits former holders" in
+      withDomain(DomainPresets.RideV6, AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
+        val issue = TxHelpers.issue(amount = 100)
+        d.appendBlock(issue)
+        d.appendBlock(TxHelpers.transfer(amount = 100, asset = issue.asset), TxHelpers.issue(amount = 200))
+        def distribution(height: Int) = d.assetsApi.assetDistribution(issue.asset, height, None).toListL.runSyncUnsafe()
+        distribution(2) shouldBe List(TxHelpers.defaultAddress -> 100L)
+        distribution(3) shouldBe List(TxHelpers.secondAddress -> 100L)
+      }
   }
 
   "Active leases for address" - {

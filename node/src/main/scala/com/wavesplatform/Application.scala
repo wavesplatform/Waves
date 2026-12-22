@@ -17,7 +17,7 @@ import com.wavesplatform.api.http.leasing.LeaseApiRoute
 import com.wavesplatform.api.http.utils.UtilsApiRoute
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.consensus.PoSSelector
-import com.wavesplatform.database.{DBExt, Keys, RDB}
+import com.wavesplatform.database.{Keys, RDB}
 import com.wavesplatform.events.{BlockchainUpdateTriggers, UtxEvent}
 import com.wavesplatform.extensions.{Context, Extension}
 import com.wavesplatform.features.EstimatorProvider.*
@@ -52,7 +52,6 @@ import org.apache.pekko.actor.ActorSystem
 import org.apache.pekko.http.scaladsl.Http
 import org.apache.pekko.http.scaladsl.Http.ServerBinding
 import org.influxdb.dto.Point
-import org.rocksdb.RocksDB
 import org.slf4j.LoggerFactory
 
 import java.io.File
@@ -271,13 +270,13 @@ class Application(val actorSystem: ActorSystem, val settings: WavesSettings, con
       override val blocksApi: CommonBlocksApi = CommonBlocksApi(
         settings.synchronizationSettings.maxRollback,
         blockchainUpdater,
-        loadBlockMetaAt(rdb.db, blockchainUpdater),
+        loadBlockMetaAt(rdb, blockchainUpdater),
         loadBlockInfoAt(rdb, blockchainUpdater)
       )
       override val accountsApi: CommonAccountsApi =
         CommonAccountsApi(() => blockchainUpdater.snapshotBlockchain, rdb, blockchainUpdater)
       override val assetsApi: CommonAssetsApi =
-        CommonAssetsApi(() => blockchainUpdater.bestLiquidSnapshot.orEmpty, rdb.db, blockchainUpdater)
+        CommonAssetsApi(() => blockchainUpdater.bestLiquidSnapshot.orEmpty, rdb, blockchainUpdater)
       override def generatorsApi: CommonGeneratorsApi =
         CommonGeneratorsApi(rdb, blockchainUpdater)
     }
@@ -603,6 +602,12 @@ object Application extends ScorexLogging {
       override val chainId: Byte = settings.blockchainSettings.addressSchemeCharacter.toByte
     }
 
+    // Consensus reads work from this address, so a typo must stop the node rather than fail every balance read.
+    settings.blockchainSettings.functionalitySettings.hearthRegistryAddressParsed.left.foreach { error =>
+      log.error(error)
+      forceStopApplication(Misconfiguration)
+    }
+
     // IMPORTANT: to make use of default settings for histograms and timers, it's crucial to reconfigure Kamon with
     //            our merged config BEFORE initializing any metrics, including in settings-related companion objects
     Kamon.reconfigure(config)
@@ -637,16 +642,16 @@ object Application extends ScorexLogging {
   private[wavesplatform] def loadBlockInfoAt(rdb: RDB, blockchainUpdater: CompleteBlockchainUpdater)(
       height: Height
   ): Option[(BlockMeta, Seq[(TxMeta, Transaction)])] =
-    loadBlockMetaAt(rdb.db, blockchainUpdater)(height).map { meta =>
+    loadBlockMetaAt(rdb, blockchainUpdater)(height).map { meta =>
       meta -> blockchainUpdater
         .liquidTransactions(meta.id)
         .getOrElse(database.loadTransactions(height, rdb))
     }
 
-  private[wavesplatform] def loadBlockMetaAt(db: RocksDB, blockchainUpdater: CompleteBlockchainUpdater)(height: Height): Option[BlockMeta] =
+  private[wavesplatform] def loadBlockMetaAt(rdb: RDB, blockchainUpdater: CompleteBlockchainUpdater)(height: Height): Option[BlockMeta] =
     blockchainUpdater.liquidBlockMeta
       .filter(_ => blockchainUpdater.height == height.toInt)
-      .orElse(db.get(Keys.blockMetaAt(height)).flatMap(BlockMeta.fromPb))
+      .orElse(rdb.get(Keys.blockMetaAt(height)).flatMap(BlockMeta.fromPb))
       .map { blockMeta =>
         val rewardShares = BlockRewardCalculator.getSortedBlockRewardShares(height.toInt, blockMeta.header.generator.toAddress, blockchainUpdater)
         blockMeta.copy(

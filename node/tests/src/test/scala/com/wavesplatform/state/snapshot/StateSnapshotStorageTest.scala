@@ -6,6 +6,7 @@ import com.wavesplatform.account.{Address, Alias, PublicKey}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.db.WithDomain
+import com.wavesplatform.history.History
 import com.wavesplatform.lang.directives.values.V6
 import com.wavesplatform.lang.v1.compiler.TestCompiler
 import com.wavesplatform.lang.v1.traits.domain.{Issue, Lease, Recipient}
@@ -24,7 +25,22 @@ import scala.collection.immutable.VectorMap
 import scala.math.pow
 
 class StateSnapshotStorageTest extends PropSpec with WithDomain {
-  property("transaction snapshot storage") {
+  property("disabling transaction snapshot storage preserves state hashes") {
+    withDomain(RideV6.withoutTransactionStateSnapshots) { d =>
+      val tx = genesis(secondAddress)
+      val first = d.appendBlock(tx)
+      val emptyBlock = d.appendBlock()
+      d.appendBlock()
+      d.rocksDBWriter.transactionSnapshot(tx.id()) shouldBe None
+      d.rocksDBWriter.loadStateHash(Height(1)) shouldBe defined
+
+      val history = History(d.blockchain, _ => None, _ => None, _ => None, _ => None, d.rdb)
+      history.loadBlockSnapshots(first.id()) shouldBe None
+      history.loadBlockSnapshots(emptyBlock.id()) shouldBe Some(Seq.empty)
+    }
+  }
+
+  property("transaction snapshots are stored by default") {
     withDomain(RideV6.configure(_.copy(minAssetInfoUpdateInterval = 2))) { d =>
       val sender           = secondSigner
       val senderAddress    = secondAddress

@@ -3,13 +3,13 @@ package com.wavesplatform.database
 import com.wavesplatform.metrics.RocksDBStats
 import com.wavesplatform.metrics.RocksDBStats.DbHistogramExt
 import com.wavesplatform.state.Height
-import org.rocksdb.{ColumnFamilyHandle, ReadOptions, RocksDB, WriteBatch}
+import org.rocksdb.{ColumnFamilyHandle, WriteBatch}
 
 import java.util.Arrays
 import scala.collection.mutable.ArrayBuffer
 
 // Writes reach the batch only on flush(), so only readWrite, which flushes before writing the batch, creates one.
-class RW private[database] (db: RocksDB, readOptions: ReadOptions, batch: WriteBatch) extends ReadOnlyDB(db, readOptions) {
+class RW private[database] (access: DBExt, batch: WriteBatch) extends ReadOnlyDB(access, access.db.getDefaultColumnFamily) {
   import RW.*
 
   private val ops            = ArrayBuffer.empty[Op]
@@ -22,22 +22,28 @@ class RW private[database] (db: RocksDB, readOptions: ReadOptions, batch: WriteB
     bytes.length
   }
 
-  def put(key: Array[Byte], value: Array[Byte]): Unit = ops += Put(db.getDefaultColumnFamily, key, value)
+  def put(key: Array[Byte], value: Array[Byte]): Unit = ops += Put(access.db.getDefaultColumnFamily, key, value)
 
   def update[V](key: Key[V])(f: V => V): Unit = put(key, f(get(key)))
 
-  def delete(key: Array[Byte]): Unit = ops += Delete(db.getDefaultColumnFamily, key)
+  def delete(key: Array[Byte]): Unit = ops += Delete(access.db.getDefaultColumnFamily, key)
+
+  def delete(cfh: ColumnFamilyHandle, key: Array[Byte]): Unit = ops += Delete(cfh, key)
 
   def delete[V](key: Key[V]): Unit = ops += Delete(cf(key), key.keyBytes)
 
-  def deleteRange[V](fromInclusive: Key[V], toExclusive: Key[V]): Unit = deleteRange(fromInclusive.keyBytes, toExclusive.keyBytes)
+  def deleteRange[V](fromInclusive: Key[V], toExclusive: Key[V]): Unit = {
+    require(fromInclusive.columnFamily == toExclusive.columnFamily, "Range endpoints must belong to the same column family")
+    hasRangeDelete = true
+    ops += DeleteRange(cf(fromInclusive), fromInclusive.keyBytes, toExclusive.keyBytes)
+  }
 
   // Deletes in range [from, to)
   // Keep in mind, that bytes in Java are signed.
   // So fromInclusive=[0, ...] removes all keys, but [Byte.MinValue, ...] can skip some keys.
   def deleteRange(fromInclusive: Array[Byte], toExclusive: Array[Byte]): Unit = {
     hasRangeDelete = true
-    ops += DeleteRange(db.getDefaultColumnFamily, fromInclusive, toExclusive)
+    ops += DeleteRange(access.db.getDefaultColumnFamily, fromInclusive, toExclusive)
   }
 
   def filterHistory(key: Key[Seq[Height]], heightToRemove: Height): Unit = {
@@ -60,7 +66,6 @@ class RW private[database] (db: RocksDB, readOptions: ReadOptions, batch: WriteB
     hasRangeDelete = false
   }
 
-  private def cf(key: Key[?]): ColumnFamilyHandle = key.columnFamilyHandle.getOrElse(db.getDefaultColumnFamily)
 }
 
 object RW {

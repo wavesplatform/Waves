@@ -111,33 +111,31 @@ object Address {
   }
 
   def fromBytes(addressBytes: Array[Byte], expectedChainId: Option[Byte] = Some(AddressScheme.current.chainId)): Either[InvalidAddress, Address] = {
-    bytesCache.get(
-      ByteStr(addressBytes),
-      { () =>
-        Either
-          .cond(
-            addressBytes.length == Address.AddressLength,
-            (),
-            InvalidAddress(s"Wrong addressBytes length: expected: ${Address.AddressLength}, actual: ${addressBytes.length}")
-          )
-          .flatMap { _ =>
-            val Array(version, network, _*) = addressBytes: @unchecked
-
-            (for {
-              _ <- Either.cond(version == AddressVersion, (), s"Unknown address version: $version")
-              _ <- expectedChainId match {
-                case Some(exp) if exp != network =>
-                  Left(s"Address belongs to another network: expected: $exp(${exp.toChar}), actual: $network(${network.toChar})")
-                case _ => Right(())
-              }
-              checkSum          = addressBytes.takeRight(ChecksumLength)
-              checkSumGenerated = calcCheckSum(addressBytes.dropRight(ChecksumLength))
-              _ <- Either.cond(java.util.Arrays.equals(checkSum, checkSumGenerated), (), s"Bad address checksum")
-            } yield createUnsafe(addressBytes)).left.map(err => InvalidAddress(err))
-          }
-      }
-    )
+    bytesCache.get(ByteStr(addressBytes), () => validateBytes(addressBytes, expectedChainId))
   }
+
+  private[wavesplatform] def validateBytes(addressBytes: Array[Byte], expectedChainId: Option[Byte]): Either[InvalidAddress, Address] =
+    Either
+      .cond(
+        addressBytes.length == Address.AddressLength,
+        (),
+        InvalidAddress(s"Wrong addressBytes length: expected: ${Address.AddressLength}, actual: ${addressBytes.length}")
+      )
+      .flatMap { _ =>
+        val Array(version, network, _*) = addressBytes: @unchecked
+
+        (for {
+          _ <- Either.cond(version == AddressVersion, (), s"Unknown address version: $version")
+          _ <- expectedChainId match {
+            case Some(exp) if exp != network =>
+              Left(s"Address belongs to another network: expected: $exp(${exp.toChar}), actual: $network(${network.toChar})")
+            case _ => Right(())
+          }
+          checkSum          = addressBytes.takeRight(ChecksumLength)
+          checkSumGenerated = calcCheckSum(addressBytes.dropRight(ChecksumLength))
+          _ <- Either.cond(java.util.Arrays.equals(checkSum, checkSumGenerated), (), s"Bad address checksum")
+        } yield createUnsafe(addressBytes)).left.map(err => InvalidAddress(err))
+      }
 
   def fromString(addressStr: String, expectedChainId: Option[Byte] = Some(AddressScheme.current.chainId)): Either[ValidationError, Address] = {
     val base58String = if (addressStr.startsWith(Prefix)) addressStr.drop(Prefix.length) else addressStr

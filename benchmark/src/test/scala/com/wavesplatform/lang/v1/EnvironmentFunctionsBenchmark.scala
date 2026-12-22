@@ -132,6 +132,8 @@ object EnvironmentFunctionsBenchmark {
     override def accountScript(addressOrAlias: Recipient): Option[Script] = ???
 
     override def calculateDelay(generator: ByteStr, balance: Long): Long = ???
+    override def generationPeriod(height: Int): Option[(start: Int, end: Int)] = ???
+    override def isCommittedGenerator(generator: ByteStr, height: Int): Boolean = ???
 
     def callScript(
         dApp: Address,

@@ -78,8 +78,6 @@ class BlockchainUpdaterNFTTest extends PropSpec with DomainScenarioDrivenPropert
   property("nft list should be persisted only once independently to using bloom filters") {
     forAll(Preconditions.nftList) { case (issue, (firstAccount, secondAccount), (genesisBlock, firstBlock, secondBlock, postBlock)) =>
       def assert(d: Domain): Assertion = {
-        import com.wavesplatform.database.DBExt
-
         d.blockchainUpdater.processBlock(genesisBlock) should beRight
         d.blockchainUpdater.processBlock(firstBlock) should beRight
         d.blockchainUpdater.processBlock(secondBlock) should beRight
@@ -89,9 +87,9 @@ class BlockchainUpdaterNFTTest extends PropSpec with DomainScenarioDrivenPropert
         d.nftList(secondAccount) shouldBe Nil
 
         val persistedNfts = Seq.newBuilder[IssuedAsset]
-        d.rdb.db.readOnly { ro =>
+        d.rdb.readOnly { ro =>
           val addressId = ro.get(Keys.addressId(firstAccount)).get
-          ro.iterateOver(KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray, Some(d.rdb.apiHandle.handle)) { e =>
+          ro.iterateOver(KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray, Some(d.rdb.apiHandle)) { e =>
             persistedNfts += IssuedAsset(ByteStr(e.getKey.takeRight(32)))
           }
         }
@@ -101,6 +99,37 @@ class BlockchainUpdaterNFTTest extends PropSpec with DomainScenarioDrivenPropert
 
       val settings = settingsWithFeatures(BlockchainFeatures.NG, BlockchainFeatures.ReduceNFTFee)
       withDomain(settings)(assert)
+    }
+  }
+
+  property("rollback removes only NFT entries first acquired in the discarded block") {
+    import DomainPresets.*
+    val issuer = TxHelpers.signer(1005)
+    withDomain(RideV4.addFeatures(BlockchainFeatures.ReduceNFTFee), Seq(issuer -> 10.waves)) { d =>
+      def issue(name: String) = TxHelpers.issue(issuer, 1, 0, name, "", 0.001.waves, reissuable = false)
+      val first               = issue("AAAA")
+      val next                = Seq(issue("BBBB"), issue("CCCC"))
+      d.appendBlock(first)
+      d.appendBlock(next*)
+      d.appendBlock()
+
+      def persisted = d.rdb.readOnly { ro =>
+        val addressId = ro.get(Keys.addressId(issuer.toAddress)).get
+        val ids       = Seq.newBuilder[ByteStr]
+        ro.iterateOver(KeyTag.NftPossession.prefixBytes ++ addressId.toByteArray, Some(d.rdb.apiHandle)) { e =>
+          ids += ByteStr(e.getKey.takeRight(32))
+        }
+        ids.result()
+      }
+
+      val before = persisted
+      before.head shouldBe first.id()
+      before.tail should contain theSameElementsAs next.map(_.id())
+      d.rollbackTo(2)
+      persisted shouldBe Seq(first.id())
+      d.appendBlock(next*)
+      d.appendBlock()
+      persisted shouldBe before
     }
   }
 

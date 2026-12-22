@@ -118,19 +118,18 @@ object Bindings {
     )
 
   def buildInvocation(i: Invocation, version: StdLibVersion): CaseObj = {
-    val fields: Map[String, EVALUATED] = Map[String, EVALUATED](
-      "caller"          -> mapRecipient(i.caller)._2,
-      "callerPublicKey" -> i.callerPk,
-      "transactionId"   -> i.transactionId,
-      "fee"             -> i.fee,
-      "feeAssetId"      -> i.feeAssetId
-    ) ++ (if (version >= V5)
-            Map[String, EVALUATED](
-              "originCaller"          -> mapRecipient(i.originCaller)._2,
-              "originCallerPublicKey" -> i.originCallerPublicKey
-            )
-          else Map.empty)
-    CaseObj(invocationType(version), fields + buildPayments(i.payments))
+    val fields = Map.newBuilder[String, EVALUATED]
+    fields += "caller"          -> senderObject(i.caller)
+    fields += "callerPublicKey" -> i.callerPk
+    fields += "transactionId"   -> i.transactionId
+    fields += "fee"             -> i.fee
+    fields += "feeAssetId"      -> i.feeAssetId
+    if (version >= V5) {
+      fields += "originCaller"          -> senderObject(i.originCaller)
+      fields += "originCallerPublicKey" -> i.originCallerPublicKey
+    }
+    fields += buildPayments(i.payments)
+    CaseObj(invocationType(version), fields.result())
   }
 
   def senderObject(sender: Recipient.Address): CaseObj = CaseObj(addressType, Map("bytes" -> sender.bytes))

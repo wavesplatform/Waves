@@ -1,16 +1,16 @@
 # To build: docker build -t wavesplatform/ride-runner:latest -f docker/ride-runner.Dockerfile docker
 # JDK for now, because I need jmap, e.g. ijmap -dump:format=b,file=heap-dump.hprof
-FROM eclipse-temurin:17-jdk-jammy
+FROM eclipse-temurin:21-jdk-jammy
 
 ARG TARGETARCH
 
 SHELL ["/bin/bash", "-c"]
 
 # async profiler
-# /usr/local/async-profiler/build/libasyncProfiler.so
-ENV ASYNCPROF_VERSION=2.9
+# /usr/local/async-profiler/lib/libasyncProfiler.so
+ENV ASYNCPROF_VERSION=4.6
 RUN export ASYNCPROF_ARCHIVE="async-profiler-${ASYNCPROF_VERSION}-linux-x64.tar.gz"; \
-    wget --quiet "https://github.com/jvm-profiling-tools/async-profiler/releases/download/v${ASYNCPROF_VERSION}/${ASYNCPROF_ARCHIVE}" -P /tmp/ && \
+    wget --quiet "https://github.com/async-profiler/async-profiler/releases/download/v${ASYNCPROF_VERSION}/${ASYNCPROF_ARCHIVE}" -P /tmp/ && \
       mkdir /usr/local/async-profiler; tar -xvzf /tmp/$ASYNCPROF_ARCHIVE --strip-components=1 -C /usr/local/async-profiler || exit 1;
 
 # Additional dependencies

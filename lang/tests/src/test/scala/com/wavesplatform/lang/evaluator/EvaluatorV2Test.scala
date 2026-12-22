@@ -4,7 +4,7 @@ import cats.syntax.either.*
 import cats.{Eval, Id, Monad}
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.lang.v1.compiler.Types.LONG
-import com.wavesplatform.lang.v1.evaluator.ctx.{EvaluationContext, LazyVal, NativeFunction}
+import com.wavesplatform.lang.v1.evaluator.ctx.{EvaluationContext, LazyVal, NativeFunction, RuntimeFunctionMap}
 import com.wavesplatform.lang.v1.evaluator.{ContextfulNativeFunction, Log}
 import com.wavesplatform.lang.v1.traits.Environment
 import com.wavesplatform.lang.{CoevalF, Common, ExecutionError, ThrownError}
@@ -29,9 +29,10 @@ class EvaluatorV2Test extends PropSpec with Inside {
   private val ctx         = lazyContexts((DirectiveSet(version, Account, DApp).explicitGet(), true, true, true))()
   private val environment = Common.emptyBlockchainEnvironment()
 
+  // These tests decompile the partial tree, which only V2 builds.
   private def evalEither(expr: EXPR, limit: Int, newMode: Boolean): Either[String, (EXPR, Int)] =
     EvaluatorV2
-      .applyLimitedCoeval(
+      .applyLimitedCoevalV2(
         expr,
         LogExtraInfo(),
         limit,
@@ -39,6 +40,8 @@ class EvaluatorV2Test extends PropSpec with Inside {
         version,
         correctFunctionCallScope = true,
         newMode,
+        checkConstructorArgsTypes = false,
+        enableExecutionLog = false,
         fixedThrownError = true
       )
       .value()
@@ -1434,7 +1437,7 @@ class EvaluatorV2Test extends PropSpec with Inside {
     )
     val ec = ctx.evaluationContext(environment)
     val ecWithThrows =
-      ec.copy(functions = ec.functions ++ Seq(simpleThrow, extendedThrow).map(f => f.header -> f))
+      ec.copy(functions = ec.functions ++ RuntimeFunctionMap.from(Seq(simpleThrow, extendedThrow)))
     // The argument costs 1, so the call starts with 99 of the 100 and the whole limit differs from what is left at the call.
     def unused(f: NativeFunction[Environment], fixed: Boolean): Int =
       evalLogged(ecWithThrows, FUNCTION_CALL(f.header, List(FUNCTION_CALL(FunctionHeader.Native(FunctionIds.SUM_LONG), List(CONST_LONG(1), CONST_LONG(1))))), 100, fixed)

@@ -3,7 +3,7 @@ package com.wavesplatform.api.common.lease
 import com.wavesplatform.account.Address
 import com.wavesplatform.api.common.LeaseInfo
 import com.wavesplatform.common.state.ByteStr
-import com.wavesplatform.database.{AddressId, DBExt, DBResource, Keys, RDB}
+import com.wavesplatform.database.{AddressId, ReadOnlyDB, Keys, RDB}
 import com.wavesplatform.state.{LeaseDetails, StateSnapshot}
 import monix.eval.Task
 import monix.reactive.Observable
@@ -39,15 +39,15 @@ object AddressLeaseInfo {
 
   private def leasesFromDb(rdb: RDB, subject: Address): Observable[LeaseInfo] =
     for {
-      dbResource <- rdb.db.resourceObservable(rdb.apiHandle.handle)
+      dbResource <- rdb.readOnlyObservable(RDB.CF.Api)
       (leaseId, details) <- dbResource
         .get(Keys.addressId(subject))
-        .map(fromLeaseDbIterator(dbResource, rdb.apiHandle, _))
+        .map(fromLeaseDbIterator(dbResource, _))
         .getOrElse(Observable.empty)
     } yield LeaseInfo.fromLeaseDetails(leaseId, details)
 
-  private def fromLeaseDbIterator(dbResource: DBResource, apiHandle: RDB.ApiHandle, addressId: AddressId): Observable[(ByteStr, LeaseDetails)] =
+  private def fromLeaseDbIterator(dbResource: ReadOnlyDB, addressId: AddressId): Observable[(ByteStr, LeaseDetails)] =
     Observable
-      .fromIterator(Task(new LeaseByAddressIterator(dbResource, apiHandle, addressId).asScala))
+      .fromIterator(Task(new LeaseByAddressIterator(dbResource, addressId).asScala))
       .concatMapIterable(identity)
 }

@@ -6,7 +6,7 @@ import com.wavesplatform.api.http.RewardApiRoute
 import com.wavesplatform.block.Block
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
-import com.wavesplatform.database.{DBExt, Keys}
+import com.wavesplatform.database.{Keys}
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.db.WithState.AddrWithBalance
 import com.wavesplatform.features.BlockchainFeatures
@@ -281,7 +281,7 @@ class BlockRewardSpec extends FreeSpec with WithDomain {
 
         d.rocksDBWriter.height shouldBe BlockRewardActivationHeight - 1
         d.rocksDBWriter.balance(miner1.toAddress) shouldBe InitialMinerBalance + OneFee
-        d.rdb.db.get(Keys.blockMetaAt(Height(BlockRewardActivationHeight - 1))).map(_.totalFeeInWaves) shouldBe OneTotalFee.some
+        d.rdb.get(Keys.blockMetaAt(Height(BlockRewardActivationHeight - 1))).map(_.totalFeeInWaves) shouldBe OneTotalFee.some
         d.rocksDBWriter.carryFee(None) shouldBe OneCarryFee
 
         d.blockchainUpdater.processBlock(b3) should beRight
@@ -1434,7 +1434,6 @@ class BlockRewardSpec extends FreeSpec with WithDomain {
           6.waves + rewardDelta
       ) // 15: non-boosted after change
   }
-
 
   private val AdjustedDistributionActivationHeight = 8
 

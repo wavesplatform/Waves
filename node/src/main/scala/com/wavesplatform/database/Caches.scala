@@ -1,6 +1,6 @@
 package com.wavesplatform.database
 
-import com.google.common.cache.{CacheBuilder, CacheLoader, CacheStats, LoadingCache}
+import com.google.common.cache.{Cache, CacheBuilder, CacheLoader, CacheStats, LoadingCache}
 import com.google.common.collect.ArrayListMultimap
 import com.google.protobuf.ByteString
 import com.typesafe.scalalogging.StrictLogging
@@ -138,24 +138,28 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
 
   protected val memMeter = MemoryMeter.builder().build()
 
-  private val scriptCache: LoadingCache[Address, Option[AccountScriptInfo]] =
+  // Zero-weight misses would be skipped on every eviction scan.
+  private val scriptCache: Cache[Address, AccountScriptInfo] =
     CacheBuilder
       .newBuilder()
       .maximumWeight(128 << 20)
-      .weigher((_: Address, asi: Option[AccountScriptInfo]) => asi.map(s => memMeter.measureDeep(s).toInt).getOrElse(0))
+      .weigher((_: Address, script: AccountScriptInfo) => script.memSize)
       .recordStats()
-      .build(new CacheLoader[Address, Option[AccountScriptInfo]] {
-        override def load(key: Address): Option[AccountScriptInfo] = loadScript(key)
-        override def loadAll(keys: lang.Iterable[? <: Address]): util.Map[Address, Option[AccountScriptInfo]] =
-          new util.HashMap[Address, Option[AccountScriptInfo]]()
-      })
+      .build()
+
   protected def loadScript(address: Address): Option[AccountScriptInfo]
   protected def hasScriptBytes(address: Address): Boolean
   protected def discardScript(address: Address): Unit = scriptCache.invalidate(address)
 
-  override def accountScript(address: Address): Option[AccountScriptInfo] = scriptCache.get(address)
+  override def accountScript(address: Address): Option[AccountScriptInfo] =
+    Option(scriptCache.getIfPresent(address)).orElse {
+      val script = loadScript(address)
+      script.foreach(scriptCache.put(address, _))
+      script
+    }
+
   override def hasAccountScript(address: Address): Boolean =
-    Option(scriptCache.getIfPresent(address)).fold(hasScriptBytes(address))(_.nonEmpty)
+    scriptCache.getIfPresent(address) != null || hasScriptBytes(address)
 
   private val assetScriptCache: LoadingCache[IssuedAsset, Option[AssetScriptInfo]] =
     cache(dbSettings.maxCacheSize, loadAssetScript)
@@ -177,7 +181,7 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
     newAddresses.getOrElse(address, addressIdCache.get(address).get)
 
   private val accountDataCache: LoadingCache[(Address, String), CurrentData] = cache(
-    dbSettings.maxCacheSize,
+    dbSettings.maxCacheSize * 10,
     { case (k, v) =>
       loadAccountData(k, v)
     }
@@ -270,7 +274,7 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
       newAddresses: Map[Address, AddressId],
       balances: Map[(AddressId, Asset), (CurrentBalance, BalanceNode)],
       leaseBalances: Map[AddressId, (CurrentLeaseBalance, LeaseBalanceNode)],
-      filledQuantity: Map[ByteStr, (CurrentVolumeAndFee, VolumeAndFeeNode)],
+      filledQuantity: Map[ByteStr, (CurrentVolumeAndFee, Option[VolumeAndFeeNode])],
       data: Map[(Address, String), (CurrentData, DataNode)],
       addressTransactions: util.Map[AddressId, util.Collection[TransactionId]],
       accountScripts: Map[AddressId, Option[AccountScriptInfo]],
@@ -416,7 +420,7 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
       (k, heightOfPreviousEntry) <- cachedEntries.view.mapValues(_.height) ++ loadedPrevEntryHeights
       newEntry                   <- newEntries.get(k)
     } yield k -> (
-      CurrentData(newEntry, Height(height), heightOfPreviousEntry),
+      CurrentData(newEntry, Height(height)),
       DataNode(newEntry, heightOfPreviousEntry)
     )).toMap
 
@@ -425,7 +429,7 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
     } yield {
       val prevData = volumeAndFeeCache.get(orderId)
       val current  = CurrentVolumeAndFee(volume, fee, Height(height), prevData.height)
-      val node     = VolumeAndFeeNode(volume, fee, prevData.height)
+      val node     = Option.when(prevData.height != Height(0))(VolumeAndFeeNode(prevData.volume, prevData.fee, prevData.prevHeight))
       orderId -> (current, node)
     }
 
@@ -479,9 +483,16 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
     for (id <- assetsToInvalidate) assetDescriptionCache.invalidate(id)
     for ((alias, address) <- snapshot.aliases) aliasCache.put(Alias.create(alias.name).explicitGet(), Some(address))
     leaseBalanceCache.putAll(leaseBalances.asJava)
-    scriptCache.putAll(snapshot.accountScriptsByAddress.asJava)
+    snapshot.accountScriptsByAddress.foreach {
+      case (address, Some(script)) => scriptCache.put(address, script)
+      case (address, None)         => discardScript(address)
+    }
     assetScriptCache.putAll(snapshot.assetScripts.view.mapValues(Some(_)).toMap.asJava)
-    accountDataCache.putAll(updatedDataWithNodes.map { case (key, (value, _)) => (key, value) }.asJava)
+    // Blind writes would evict entries scripts read; a skipped key is reloaded from the DB, which already holds it. No load can be in flight
+    // here (readers hold the read lock, append the write lock), so a skipped key cannot be cached with the value before this block.
+    accountDataCache.putAll(updatedDataWithNodes.collect {
+      case (key, (value, _)) if cachedEntries.contains(key) || dbSettings.alwaysUpdateDataCache => (key, value)
+    }.asJava)
 
     this.generationPeriodOf(current.height).foreach { currPeriod =>
       committedGeneratorsCache = committedGeneratorsCache.view.filterKeys(_ >= currPeriod).toMap

@@ -3096,8 +3096,7 @@ paths:
         - debug
       summary: State hash
       description: >-
-        Get state hash at height. Available only if node configuration contains
-        `waves.db.store-state-hashes = true` option
+        Get the debug state hash at a persisted height.
       operationId: getStateHash
       parameters:
         - name: height
@@ -3119,8 +3118,7 @@ paths:
         - debug
       summary: Last block state hash
       description: >-
-        Get state hash of the last block. Available only if node configuration contains
-        `waves.db.store-state-hashes = true` option
+        Get the debug state hash one height below the current blockchain tip.
       operationId: getStateHashLast
       responses:
         '200':

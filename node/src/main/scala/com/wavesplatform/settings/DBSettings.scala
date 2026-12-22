@@ -8,12 +8,13 @@ case class DBSettings(
     storeTransactionsByAddress: Boolean,
     storeLeaseStatesByAddress: Boolean,
     storeInvokeScriptResults: Boolean,
-    storeStateHashes: Boolean,
+    storeTransactionStateSnapshots: Boolean,
     maxCacheSize: Int,
     maxRollbackDepth: Int,
     cleanupInterval: Option[Int] = None,
     txBloomFilterSize: Int,
-    rocksdb: RocksDBSettings
+    rocksdb: RocksDBSettings,
+    alwaysUpdateDataCache: Boolean = true
 )
 
 object DBSettings {

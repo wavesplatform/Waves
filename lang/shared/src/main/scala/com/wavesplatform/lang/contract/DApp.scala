@@ -19,6 +19,10 @@ case class DApp(
     callableFuncs: List[CallableFunction],
     verifierFuncOpt: Option[VerifierFunction]
 ) {
+  private[lang] lazy val declarationArray: IArray[DECLARATION] = IArray.from(decs)
+  private[lang] lazy val callableByName: Map[String, (CallableFunction, Int)] =
+    callableFuncs.reverseIterator.map(f => f.u.name -> (f, f.u.args.length)).toMap
+
   def verifierContainsSyncCall: Boolean =
     verifierFuncOpt.map(_.u.body).exists { e =>
       containsSyncCall(List(ExprWithCtx(e, Set.empty)))

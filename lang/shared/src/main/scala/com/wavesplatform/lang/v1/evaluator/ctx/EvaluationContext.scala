@@ -3,7 +3,6 @@ package com.wavesplatform.lang.v1.evaluator.ctx
 import cats.*
 import cats.syntax.functor.*
 import com.wavesplatform.lang.ExecutionError
-import com.wavesplatform.lang.v1.FunctionHeader
 import com.wavesplatform.lang.v1.compiler.Terms.LET
 import com.wavesplatform.lang.v1.compiler.Types.FINAL
 import com.wavesplatform.lang.v1.evaluator.Contextful.NoContext
@@ -15,7 +14,7 @@ case class EvaluationContext[C[_[_]], F[_]](
     environment: C[F],
     typeDefs: Map[String, FINAL],
     letDefs: Map[String, LazyVal[F]],
-    functions: Map[FunctionHeader, BaseFunction[C]]
+    functions: RuntimeFunctionMap[C]
 ) {
   def mapK[G[_]: Monad](f: F ~> G): EvaluationContext[C, G] =
     EvaluationContext(
@@ -56,7 +55,7 @@ case class DisabledLogEvaluationContext[C[_[_]], F[_]](ec: EvaluationContext[C, 
 
 object EvaluationContext {
 
-  val empty = EvaluationContext(Contextful.empty[Id], Map.empty, Map.empty, Map.empty)
+  val empty = EvaluationContext(Contextful.empty[Id], Map.empty, Map.empty, RuntimeFunctionMap.empty[NoContext])
 
   implicit def monoid[F[_], C[_[_]]]: Monoid[EvaluationContext[C, F]] = new Monoid[EvaluationContext[C, F]] {
     override val empty: EvaluationContext[C, F] = EvaluationContext.empty.asInstanceOf[EvaluationContext[C, F]]
@@ -80,7 +79,7 @@ object EvaluationContext {
       val dups = functions.groupBy(_.header).filter(_._2.size != 1)
       throw new Exception(s"Duplicate runtime functions names: $dups")
     }
-    EvaluationContext(environment, typeDefs, letDefs, functions.map(f => f.header -> f).toMap)
+    EvaluationContext(environment, typeDefs, letDefs, RuntimeFunctionMap.from(functions))
   }
 
   def build(
@@ -92,6 +91,6 @@ object EvaluationContext {
       val dups = functions.groupBy(_.header).filter(_._2.size != 1)
       throw new Exception(s"Duplicate runtime functions names: $dups")
     }
-    EvaluationContext[NoContext, Id](Contextful.empty[Id], typeDefs, letDefs, functions.map(f => f.header -> f).toMap)
+    EvaluationContext[NoContext, Id](Contextful.empty[Id], typeDefs, letDefs, RuntimeFunctionMap.from(functions))
   }
 }

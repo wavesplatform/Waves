@@ -6,7 +6,7 @@ import com.wavesplatform.lang.v1.compiler.CompilerContext.{FunctionInfo, Variabl
 import com.wavesplatform.lang.v1.compiler.Types.FINAL
 import com.wavesplatform.lang.v1.compiler.{CompilerContext, DecompilerContext}
 import com.wavesplatform.lang.v1.evaluator.Contextful.NoContext
-import com.wavesplatform.lang.v1.evaluator.ctx.{BaseFunction, EvaluationContext, LazyVal}
+import com.wavesplatform.lang.v1.evaluator.ctx.{BaseFunction, EvaluationContext, LazyVal, RuntimeFunctionMap}
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.PureContext
 import com.wavesplatform.lang.v1.evaluator.{Contextful, ContextfulVal}
 import com.wavesplatform.lang.v1.parser.BinaryOperation
@@ -21,8 +21,8 @@ case class CTX[C[_[_]]](
     @(JSExport @field) vars: Map[String, (FINAL, ContextfulVal[C])],
     @(JSExport @field) functions: Array[BaseFunction[C]]
 ) {
-  lazy val typeDefs    = types.view.map(t => t.name -> t).toMap
-  lazy val functionMap = functions.view.map(f => f.header -> f).toMap
+  lazy val typeDefs                           = types.view.map(t => t.name -> t).toMap
+  lazy val functionMap: RuntimeFunctionMap[C] = RuntimeFunctionMap.from(functions.iterator)
 
   def evaluationContext[F[_]: Monad](env: C[F]): EvaluationContext[C, F] = {
 

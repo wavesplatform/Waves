@@ -10,7 +10,10 @@ import com.wavesplatform.lang.v1.traits.domain.*
 import monix.eval.Coeval
 
 object Environment {
-  case class BalanceDetails(available: Long, regular: Long, generating: Long, effective: Long)
+  // `generating` walks up to 1000 blocks of balance history and scripts rarely read it, so it is computed on first use.
+  final class BalanceDetails(val available: Long, val regular: Long, generatingBalance: => Long, val effective: Long) {
+    lazy val generating: Long = generatingBalance
+  }
 
   type InputEntity = Tx | Ord | PseudoTx
 
@@ -50,4 +53,6 @@ trait Environment[F[_]] {
       reentrant: Boolean
   ): Coeval[F[(Either[ValidationError, (EVALUATED, Log[F])], Int)]]
   def calculateDelay(generator: ByteStr, balance: Long): Long
+  def generationPeriod(height: Int): Option[(start: Int, end: Int)]
+  def isCommittedGenerator(generator: ByteStr, height: Int): Boolean
 }

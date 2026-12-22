@@ -71,7 +71,13 @@ object Common {
       Seq.empty[BaseFunction[NoContext]]
     )
 
-  def emptyBlockchainEnvironment(h: Int = 1, in: Coeval[Environment.InputEntity] = Coeval(???), nByte: Byte = 'T'): Environment[Id] =
+  def emptyBlockchainEnvironment(
+      h: Int = 1,
+      in: Coeval[Environment.InputEntity] = Coeval(???),
+      nByte: Byte = 'T',
+      wavesBalance: Recipient => Either[String, Environment.BalanceDetails] = _ => ???,
+      invoke: Int => (EVALUATED, Int) = _ => ???
+  ): Environment[Id] =
     new Environment[Id] {
       def height: Long  = h
       def chainId: Byte = nByte
@@ -87,7 +93,7 @@ object Common {
       def hasData(recipient: Recipient): Boolean                                          = false
       def resolveAlias(name: String): Either[String, Recipient.Address]                   = ???
       def accountBalanceOf(a: Recipient, b: Option[Array[Byte]]): Either[String, Long]    = ???
-      def accountWavesBalanceOf(a: Recipient): Either[String, Environment.BalanceDetails] = ???
+      def accountWavesBalanceOf(a: Recipient): Either[String, Environment.BalanceDetails] = wavesBalance(a)
       def tthis: Environment.Tthis                                                        = Address(ByteStr.empty)
       def multiPaymentAllowed: Boolean                                                    = true
       def txId: ByteStr                                                                   = ???
@@ -96,6 +102,8 @@ object Common {
       def addressFromPublicKey(publicKey: ByteStr): Either[String, Address]               = ???
       def accountScript(addressOrAlias: Recipient): Option[Script]                        = ???
       def calculateDelay(gt: ByteStr, b: Long): Long                                      = ???
+      def generationPeriod(h: Int): Option[(start: Int, end: Int)]                        = ???
+      def isCommittedGenerator(g: ByteStr, p: Int): Boolean                               = ???
       def callScript(
           dApp: Address,
           func: String,
@@ -103,7 +111,10 @@ object Common {
           payments: Seq[(Option[Array[Byte]], Long)],
           remainingComplexity: Int,
           reentrant: Boolean
-      ): Coeval[(Either[ValidationError, (EVALUATED, Log[Id])], Int)] = ???
+      ): Coeval[(Either[ValidationError, (EVALUATED, Log[Id])], Int)] = Coeval {
+        val (result, spent) = invoke(remainingComplexity)
+        (Right((result, Nil)), spent)
+      }
     }
 
   def addressFromPublicKey(chainId: Byte, pk: Array[Byte], addressVersion: Byte = EnvironmentFunctions.AddressVersion): Array[Byte] = {

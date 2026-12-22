@@ -3,11 +3,11 @@ import sbt.{Def, *}
 import scalapb.compiler.Version.scalapbVersion
 
 object Dependencies {
-  private def nettyModule(module: String) = "io.netty" % s"netty-$module" % "4.2.20.Final"
+  private def nettyModule(module: String) = "io.netty" % s"netty-$module" % "4.2.22.Final"
 
-  private def jlineModule(module: String) = "org.jline" % s"jline-$module" % "4.7.0"
+  private def jlineModule(module: String) = "org.jline" % s"jline-$module" % "4.7.1"
 
-  val gProtoVersion = "4.36.2"
+  val gProtoVersion = "4.37.1"
   val gProto        = "com.google.protobuf" % "protobuf-java" % Dependencies.gProtoVersion
   val overrides = Def.setting(
     Seq(
@@ -23,11 +23,11 @@ object Dependencies {
       nettyModule("codec-socks"),
       nettyModule("resolver-dns"),
       jacksonModule("core", "core"),
-      jacksonModule("core", "databind"),
+      jacksonDatabind,
       jacksonModule("datatype", "datatype-jdk8"),
       jacksonModule("datatype", "datatype-jsr310"),
-      "tools.jackson.core" % "jackson-core"     % "3.3.0",
-      "tools.jackson.core" % "jackson-databind" % "3.3.0",
+      "tools.jackson.core" % "jackson-core"     % "3.3.1",
+      "tools.jackson.core" % "jackson-databind" % "3.3.1",
       // Scala 3.10.1 REPL toolchain ships jline 4.4.8; 4.5.0 fixes GHSA-rcc3-r7r7-qvg2 and GHSA-p73x-fv3x-mvv6. Keep all four modules on one version
       jlineModule("reader"),
       jlineModule("terminal"),
@@ -40,15 +40,15 @@ object Dependencies {
   lazy val protoSchemasLib =
     ("com.wavesplatform" % "protobuf-schemas" % "1.6.1").classifier("protobuf-src").intransitive()
 
-  private def pekkoModule(module: String) = "org.apache.pekko" %% s"pekko-$module" % "1.7.1"
+  private def pekkoModule(module: String) = "org.apache.pekko" %% s"pekko-$module" % "2.0.0"
 
-  private def pekkoHttpModule(module: String, version: String = "1.4.2") = "org.apache.pekko" %% module % version
+  private def pekkoHttpModule(module: String, version: String = "2.0.1") = "org.apache.pekko" %% module % version
 
   private def kamonModule(module: String) = "io.kamon" %% s"kamon-$module" % "2.8.1"
 
-  private def jacksonModule(group: String, module: String, version: String = "2.21.8") = s"com.fasterxml.jackson.$group" % s"jackson-$module" % version
+  private def jacksonModule(group: String, module: String, version: String = "2.23.1") = s"com.fasterxml.jackson.$group" % s"jackson-$module" % version
 
-  private def web3jModule(module: String) = "org.web3j" % module % "4.13.0" // 4.14+ requires Java 21 https://github.com/LFDT-web3j/web3j/releases/tag/v4.14.0
+  private def web3jModule(module: String) = "org.web3j" % module % "6.2.0"
 
   // 3.5.x reorders Coeval effects and corrupts SerdeV1 CaseObj output (SerdeTest, EvaluatedPBSerializationTest fail)
   def monixModule(module: String): Def.Initialize[ModuleID] = Def.setting("io.monix" %% s"monix-$module" % "3.4.1")
@@ -60,16 +60,18 @@ object Dependencies {
   val googleGuava     = "com.google.guava"    % "guava"             % "33.8.0-jre"
   val kamonCore       = kamonModule("core")
   val machinist       = "org.typelevel"      %% "machinist"         % "0.6.8"
-  val logback         = "ch.qos.logback"      % "logback-classic"   % "1.6.8"
-  val asyncHttpClient = "org.asynchttpclient" % "async-http-client" % "3.0.14"
-  val curve25519      = "com.wavesplatform"   % "curve25519-java"   % "0.6.6"
+  val logback         = "ch.qos.logback"      % "logback-classic"   % "1.6.10"
+  val asyncHttpClient = "org.asynchttpclient" % "async-http-client" % "3.0.15"
+  val curve25519      = "com.wavesplatform"   % "curve25519-java"   % "0.7.0-SNAPSHOT"
   val nettyHandler    = nettyModule("handler")
+
+  val jacksonDatabind = jacksonModule("core", "databind")
 
   val playJson = "org.playframework" %% "play-json" % "3.0.6"
 
   val scalaTest   = "org.scalatest" %% "scalatest" % "3.2.20" % Test
 
-  private def sttp3Module(module: String) = "com.softwaremill.sttp.client3" %% module % "3.11.0"
+  private def sttp3Module(module: String) = "com.softwaremill.sttp.client3" %% module % "3.11.1"
 
   val sttp3      = sttp3Module("core")
   val sttp3Monix = sttp3Module("monix")
@@ -127,13 +129,13 @@ object Dependencies {
     logback,
     "com.github.jnr" % "jnr-unixsocket" % "0.39.10", // To support Apple ARM
     "com.spotify"    % "docker-client"  % "8.16.0",
-    jacksonModule("dataformat", "dataformat-properties", "2.23.0"),
+    jacksonModule("dataformat", "dataformat-properties", "2.23.1"),
     asyncHttpClient
   ).map(_ % Test)
 
   lazy val test = scalaTest +: Seq(
     logback,
-    "org.scalatestplus" %% "scalacheck-1-16"     % "3.2.14.0",
+    "org.scalatestplus" %% "scalacheck-1-20"     % "3.2.20.0",
     "org.scalacheck"    %% "scalacheck"          % "1.20.0",
     "org.scalamock"     %% "scalamock"           % "7.6.3",
     "org.scalamock"     %% "scalamock-scalatest" % "7.6.3"
@@ -145,18 +147,18 @@ object Dependencies {
   )
 
   // Check https://github.com/facebook/rocksdb/issues/13893 before bumping
-  private val rocksdb = "org.rocksdb" % "rocksdbjni" % "11.8.1"
+  private val rocksdb = "org.rocksdb" % "rocksdbjni" % "11.14.0"
   // Linux-only natives of the above; the docker image ships this jar instead (see stageForDocker).
   val rocksdbForLinux: ModuleID = rocksdb.classifier("linux64")
 
-  val scalaLogging: ModuleID = "com.typesafe.scala-logging" %% "scala-logging" % "3.9.6"
+  val scalaLogging: ModuleID = "com.typesafe.scala-logging" %% "scala-logging" % "4.0.0"
   lazy val node = Def.setting(
     Seq(
       rocksdb,
       "commons-net"            % "commons-net"               % "3.13.0",
       "commons-io"             % "commons-io"                % "2.22.0",
-      "com.github.pureconfig" %% "pureconfig-core"           % "0.17.11",
-      "com.github.pureconfig" %% "pureconfig-generic-scala3" % "0.17.11",
+      "com.github.pureconfig" %% "pureconfig-core"           % "0.17.12",
+      "com.github.pureconfig" %% "pureconfig-generic-scala3" % "0.17.12",
       "net.logstash.logback"   % "logstash-logback-encoder"  % "9.0" % Runtime,
       kamonCore,
       kamonModule("pekko-http"),
@@ -177,7 +179,7 @@ object Dependencies {
       "com.github.jbellis" % "jamm"     % "0.4.0", // Weighing caches
       "com.jprofiler"      % "jprofiler-probe-embedded" % "16.3.1", // ImportProbe; no-op without the JProfiler agent
       web3jModule("abi"),
-      "com.wavesplatform"         % "blst-java"                    % "0.3.15-1"
+      "com.wavesplatform"         % "blst-java"                    % "0.3.17"
     ) ++ console ++ logDeps ++ protobuf.value
   )
 

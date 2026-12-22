@@ -33,7 +33,6 @@ class DebugApiRouteStateHashGenesisSpec
 
   override def settings: WavesSettings = DomainPresets.DeterministicFinality
     .copy(
-      dbSettings = DomainPresets.DeterministicFinality.dbSettings.copy(storeStateHashes = true),
       restAPISettings = restAPISettings
     )
 

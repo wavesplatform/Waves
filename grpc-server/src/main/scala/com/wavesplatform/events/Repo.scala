@@ -216,7 +216,7 @@ class Repo(db: RocksDB, blocksApi: CommonBlocksApi)(implicit s: Scheduler)
     case Some(ls) if Height(ls.keyBlock.height) == height => GetBlockUpdateResponse(Some(ls.solidify().protobuf))
     case Some(ls) if Height(ls.keyBlock.height) < height  => throw new IllegalArgumentException()
     case _ =>
-      db.withResource { res =>
+      db.readOnly { res =>
         GetBlockUpdateResponse(Some(Loader.loadUpdate(res, blocksApi, height)))
       }
   }

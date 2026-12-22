@@ -166,13 +166,12 @@ class WavesEnvironment(
       portfolio = currentBlockchain().wavesPortfolio(address)
       isBanned  = currentBlockchain().hasBannedEffectiveBalance(address)
       effectiveBalance <- portfolio.effectiveBalance(isBanned)
+      // Taken now: the generating balance is computed lazily, and a nested invoke replaces currentBlockchain() meanwhile.
+      generatingBlockchain = if (blockchain.isFeatureActivated(LightNode)) currentBlockchain() else blockchain
     } yield Environment.BalanceDetails(
       portfolio.balance - portfolio.lease.out - portfolio.generationDeposit,
       portfolio.balance,
-      if (blockchain.isFeatureActivated(LightNode))
-        currentBlockchain().generatingBalance(address)
-      else
-        blockchain.generatingBalance(address),
+      generatingBlockchain.generatingBalance(address),
       effectiveBalance
     )
   }
@@ -276,6 +275,18 @@ class WavesEnvironment(
     val hit = Global.blake2b256(hitSource.arr ++ generator.arr).take(PoSCalculator.HitSize)
     FairPoSCalculator(0, 0).calculateDelay(BigInt(1, hit), baseTarget, balance)
   }
+
+  override def generationPeriod(height: Int): Option[(start: Int, end: Int)] =
+    blockchain.generationPeriodOf(Height(height)).map(p => (start = p.start.toInt, end = p.end.toInt))
+
+  // Only the cached current and next committees, so a script cannot force a committee load per call.
+  override def isCommittedGenerator(generator: ByteStr, height: Int): Boolean =
+    blockchain.currentGenerationPeriod.toSeq
+      .flatMap(current => Seq(current, current.next))
+      .find(p => p.start <= Height(height) && Height(height) <= p.end)
+      .exists { period =>
+        blockchain.committedGenerators(period).exists { case (address, _) => ByteStr(address.bytes) == generator }
+      }
 
   private def getRewards(generator: PublicKey, height: Int): Seq[(Address, Long)] = {
     if (blockchain.isFeatureActivated(BlockchainFeatures.CappedReward)) {

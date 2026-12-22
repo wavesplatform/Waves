@@ -11,7 +11,7 @@ import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.consensus.nxt.NxtLikeConsensusBlockData
 import com.wavesplatform.consensus.{PoSCalculator, PoSSelector}
-import com.wavesplatform.database.{DBExt, Keys, RDB, RocksDBWriter}
+import com.wavesplatform.database.{Keys, RDB, RocksDBWriter}
 import com.wavesplatform.events.BlockchainUpdateTriggers
 import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.features.BlockchainFeatures.{BlockV5, RideV6}
@@ -40,7 +40,6 @@ import io.netty.util.concurrent.GlobalEventExecutor
 import monix.eval.Task
 import monix.execution.ExecutionModel.SynchronousExecution
 import monix.execution.schedulers.SchedulerService
-import org.rocksdb.RocksDB
 import org.scalatest.matchers.should.Matchers.*
 import play.api.libs.json.{JsNull, JsValue, Json}
 
@@ -178,12 +177,12 @@ case class Domain(
   }
 
   def solidStateHeight: Int = {
-    rdb.db.get(Keys.height).toInt
+    rdb.get(Keys.height).toInt
   }
 
   def solidStateSnapshot(): SortedMap[String, String] = {
     val builder = SortedMap.newBuilder[String, String]
-    rdb.db.iterateOver(Array.emptyByteArray, None)(e =>
+    rdb.iterateOver(Array.emptyByteArray, None)(e =>
       builder.addOne(EthEncoding.toHexString(e.getKey).drop(2) -> EthEncoding.toHexString(e.getValue).drop(2))
     )
     builder.result()
@@ -221,7 +220,7 @@ case class Domain(
   def balance(address: Address): Long               = blockchainUpdater.balance(address)
   def balance(address: Address, asset: Asset): Long = blockchainUpdater.balance(address, asset)
 
-  def nftList(address: Address): Seq[(IssuedAsset, AssetDescription)] = rdb.db.withResource(rdb.apiHandle.handle) { resource =>
+  def nftList(address: Address): Seq[(IssuedAsset, AssetDescription)] = rdb.readOnly(RDB.CF.Api) { resource =>
     AddressPortfolio
       .nftIterator(resource, address, blockchainUpdater.bestLiquidSnapshot.orEmpty, None, blockchainUpdater.assetDescription)
       .toSeq
@@ -242,7 +241,7 @@ case class Domain(
       .toListL
       .runSyncUnsafe()
 
-  def portfolio(address: Address): Seq[(IssuedAsset, Long)] = Domain.portfolio(address, rdb.db, blockchainUpdater)
+  def portfolio(address: Address): Seq[(IssuedAsset, Long)] = Domain.portfolio(address, rdb, blockchainUpdater)
 
   def appendAndAssertSucceed(txs: Transaction*): Block = {
     val block = createBlock(txs, version = Block.PlainBlockVersion)
@@ -311,6 +310,30 @@ case class Domain(
 
     lastBlock
   }
+
+  /** Generation period of the next block, the one a transaction appended now is validated in. */
+  def nextBlockPeriod: GenerationPeriod = blockchain.generationPeriodOf(Height(blockchain.height + 1)).get
+
+  /** Commits each generator for the period after the next block's, skipping those already committed. */
+  def commitForNextPeriod(generators: KeyPair*): Unit = {
+    val period  = nextBlockPeriod.next
+    val pending = generators.filterNot(g => blockchain.committedGenerators(period).exists(_._1 == g.toAddress))
+    if (pending.nonEmpty) {
+      val senderBound = blockchain.isFinalityImprovementsActivated(blockchain.height + 1)
+      appendAndAssertSucceed(
+        pending.map(g => TxHelpers.commitToGeneration(period.start, g, timestamp = lastBlock.header.timestamp, senderBound = senderBound))*
+      )
+    }
+  }
+
+  /** Appends blocks up to `height`, committing the miner and `generators` for each period the chain enters: once anyone
+    * commits, only committed generators may mine.
+    */
+  def advanceCommitted(height: Int, generators: KeyPair*): Unit =
+    while (blockchain.height < height) {
+      if (blockchain.height + 1 < height) commitForNextPeriod((defaultSigner +: generators)*)
+      if (blockchain.height < height) appendBlock()
+    }
 
   def appendMicroBlockE(txs: Transaction*): Either[Throwable, BlockId] =
     Try(appendMicroBlock(txs*)).toEither
@@ -564,9 +587,6 @@ case class Domain(
   }
 
   val blocksApi: CommonBlocksApi = {
-    def loadBlockMetaAt(db: RocksDB, blockchainUpdater: CompleteBlockchainUpdater)(height: Height): Option[BlockMeta] =
-      Application.loadBlockMetaAt(db, blockchainUpdater)(height)
-
     def loadBlockInfoAt(db: RDB, blockchainUpdater: CompleteBlockchainUpdater)(
         height: Height
     ): Option[(BlockMeta, Seq[(TxMeta, Transaction)])] =
@@ -575,7 +595,7 @@ case class Domain(
     CommonBlocksApi(
       settings.synchronizationSettings.maxRollback,
       blockchainUpdater,
-      loadBlockMetaAt(rdb.db, blockchainUpdater),
+      Application.loadBlockMetaAt(rdb, blockchainUpdater),
       loadBlockInfoAt(rdb, blockchainUpdater)
     )
   }
@@ -636,7 +656,7 @@ case class Domain(
 
   val assetsApi: CommonAssetsApi = CommonAssetsApi(
     () => blockchainUpdater.bestLiquidSnapshot.orEmpty,
-    rdb.db,
+    rdb,
     blockchain
   )
 
@@ -677,7 +697,7 @@ object Domain {
     }
   }
 
-  def portfolio(address: Address, db: RocksDB, blockchainUpdater: CompleteBlockchainUpdater): Seq[(IssuedAsset, Long)] = db.withResource { resource =>
+  def portfolio(address: Address, db: RDB, blockchainUpdater: CompleteBlockchainUpdater): Seq[(IssuedAsset, Long)] = db.readOnly { resource =>
     AddressPortfolio
       .assetBalanceIterator(
         resource,

@@ -22,7 +22,7 @@ docker run -d --name waves-node \
 
 All image options (environment variables, volumes, extensions, private network image) are described in [docker/README.md](docker/README.md).
 
-Alternatively, run the `waves-all-*.jar` from [releases](https://github.com/wavesplatform/Waves/releases) on JDK 17 or newer: `java -jar waves-all-X.Y.Z.jar waves.conf` (start from [node/waves-sample.conf](node/waves-sample.conf)). See [how to install a node](https://docs.waves.tech/en/waves-node/how-to-install-a-node/how-to-install-a-node).
+Alternatively, run the `waves-all-*.jar` from [releases](https://github.com/wavesplatform/Waves/releases) on JDK 21 or newer: `java -jar waves-all-X.Y.Z.jar waves.conf` (start from [node/waves-sample.conf](node/waves-sample.conf)). See [how to install a node](https://docs.waves.tech/en/waves-node/how-to-install-a-node/how-to-install-a-node).
 
 A fresh node downloads and verifies the whole chain. To speed this up, see [synchronizing the blockchain](https://docs.waves.tech/en/waves-node/options-for-getting-actual-blockchain/).
 
@@ -34,7 +34,7 @@ A fresh node downloads and verifies the whole chain. To speed this up, see [sync
 
 ## Building
 
-Requires JDK 17 and [sbt](https://www.scala-sbt.org/download/).
+Requires JDK 21 or newer and [sbt](https://www.scala-sbt.org/download/).
 
 ```bash
 sbt node/assembly        # fat jar: target/out/jvm/u/node/waves-all-*.jar
@@ -61,7 +61,7 @@ See [docs/notes/testing.md](docs/notes/testing.md) for details.
 
 ## Contributing
 
-Open an issue to discuss major changes first. Pull requests target `version-1.6.x` and must pass `sbt checkPR`. Follow the [code of conduct](CODE_OF_CONDUCT.md).
+Open an issue to discuss major changes first. Pull requests target `version-1.7.x` and must pass `sbt checkPR`. Follow the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Links
 

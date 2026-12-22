@@ -2,7 +2,7 @@ package com.wavesplatform.transaction.assets
 
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.database.protobuf.StaticAssetInfo
-import com.wavesplatform.database.{DBExt, Keys}
+import com.wavesplatform.database.{Keys}
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.lang.v1.traits.domain.Issue
 import com.wavesplatform.test.FlatSpec
@@ -40,7 +40,7 @@ class Erc20NoConflictIssueTest extends FlatSpec with EthHelpers with WithDomain 
       // Note: Because reproducing a conflicting assetId is too hard, we create a conflicting assetId manually
       val conflictingAssetId   = ByteStr(calculatedAssetId.arr.take(20) ++ Array.fill[Byte](12)(0))
       val conflictingAssetInfo = StaticAssetInfo() // Note: Use default values for simplicity
-      d.rdb.db.readWrite { rw =>
+      d.rdb.readWrite { rw =>
         rw.put(Keys.assetStaticInfo(IssuedAsset(conflictingAssetId)), Some(conflictingAssetInfo))
       }
 
@@ -58,7 +58,7 @@ class Erc20NoConflictIssueTest extends FlatSpec with EthHelpers with WithDomain 
       // Note: Because reproducing a conflicting assetId is too hard, we create a conflicting assetId manually
       val conflictingAssetId   = ByteStr(assetToBeIssued.id.arr.take(20) ++ Array.fill[Byte](12)(0))
       val conflictingAssetInfo = StaticAssetInfo() // Note: Use default values for simplicity
-      d.rdb.db.readWrite { rw =>
+      d.rdb.readWrite { rw =>
         rw.put(Keys.assetStaticInfo(IssuedAsset(conflictingAssetId)), Some(conflictingAssetInfo))
       }
 
