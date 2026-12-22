@@ -147,9 +147,13 @@ object Tasks {
     }
 
     def readTypeData(version: Int): String = {
-      val sourceVersion = docParents.getOrElse(version, version)
-      val typesJson = JsonValue.readHjson(IO.read(new File(s"$baseLangDir/doc/v$sourceVersion/types.hjson"))).asObject().toString
-      val types = mapper.readValue[Map[String, List[TypeSourceData]]](typesJson).head._2
+      val types = for {
+        sourceVersion <- docParents.get(version).toSeq :+ version
+        path = new File(s"$baseLangDir/doc/v$sourceVersion/types.hjson")
+        if !docParents.contains(sourceVersion) || path.isFile
+        json = JsonValue.readHjson(IO.read(path)).asObject().toString
+        entry <- mapper.readValue[Map[String, List[TypeSourceData]]](json).head._2
+      } yield entry
       buildTypesStr(types, version.toString)
     }
 

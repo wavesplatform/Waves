@@ -149,6 +149,13 @@ private[repl] case class WebEnvironment(settings: NodeConnectionSettings, client
 
   override def calculateDelay(generator: ByteStr, balance: Long): Long = ???
 
+  // Synchronous in Environment, so they cannot query the node over HTTP like the Future-based methods above.
+  override def generationPeriod(height: Int): Option[(start: Int, end: Int)] =
+    throw new UnsupportedOperationException("generationPeriod is not available in the REPL")
+
+  override def isCommittedGenerator(generator: ByteStr, height: Int): Boolean =
+    throw new UnsupportedOperationException("isCommittedGenerator is not available in the REPL")
+
   override def callScript(
       dApp: Address,
       func: String,

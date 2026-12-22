@@ -80,6 +80,11 @@ trait Blockchain {
   def accountData(acc: Address, key: String): Option[DataEntry[?]]
   def hasData(address: Address): Boolean
 
+  /** State as of `blockId`, which consensus reads must use for data the block's reference may not include. Only an
+    * updater holding a liquid block can cut its microblocks off at the reference; other views already are their own state.
+    */
+  def stateAt(blockId: BlockId): Blockchain = this
+
   def leaseBalance(address: Address): LeaseBalance
 
   def leaseBalances(addresses: Seq[Address]): Map[Address, LeaseBalance]
