@@ -11,7 +11,7 @@ import com.wavesplatform.test.PropSpec
 
 class LongOverflowMessageTest extends PropSpec {
   // JDK 22+ C2 throws a preallocated ArithmeticException without a message from hot Math.*Exact overflows; a few thousand calls get there.
-  // CI runs JDK 17, where the first property passes with or without the fix; only a JDK 22+ run exercises it.
+  // CI runs JDK 21, where the first property passes with or without the fix; only a JDK 22+ run exercises it.
   private val calls = 20000
 
   // Calls the operator body directly: going through the evaluator would cost a script compilation per call.

@@ -4,7 +4,7 @@ purpose: Canonical agent instructions for the Waves node repo (AGENTS.md is a th
 
 # Waves node: agent instructions
 
-Waves node in Scala 3 (consensus, state, REST/gRPC API, RIDE). sbt 2.x multi-module build; CI runs JDK 17 (temurin). README.md covers node quickstart; keep this file short and laconic.
+Waves node in Scala 3 (consensus, state, REST/gRPC API, RIDE). sbt 2.x multi-module build; CI runs JDK 21 (temurin). README.md covers node quickstart; keep this file short and laconic.
 
 ## Build / test
 
@@ -36,8 +36,8 @@ Waves node in Scala 3 (consensus, state, REST/gRPC API, RIDE). sbt 2.x multi-mod
 
 ## PR workflow
 
-- Default branch is `version-1.6.x`. Never push to it; feature branch + PR, human merges.
-- Start every new branch in its own worktree, never by switching branches in the main checkout (it stays on `version-1.6.x`): `git worktree add .claude/worktrees/<name> -b <type>/<name> <up-to-date version-1.6.x>`. Each worktree gets its own sbt server; `sbt --client shutdown` there before removing it.
+- Use `version-1.7.x` as the base for new branches and PRs. Never push directly to a release branch. Humans merge PRs.
+- Keep the main checkout on `version-1.7.x`. Run `git fetch origin version-1.7.x`, then `git worktree add .worktrees/<name> -b <type>/<name> origin/version-1.7.x`. Each worktree gets its own sbt server; `sbt --client shutdown` there before removing it.
 - Before pushing: `sbt compilePR` locally; fix formatting with `sbt scalafmt`, never by hand-matching the checker. Then run `/review` and fix Critical/Major findings in the same branch.
 - After pushing: watch `gh pr checks` until green; a red check is yours to fix or explicitly hand over.
 - On a mistake repeated twice, encode the rule (lint config, test, CI, `docs/notes/` for implementation learnings, or this file for build/conventions/workflow rules only); never just fix the instance.

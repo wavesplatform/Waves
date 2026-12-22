@@ -3,10 +3,10 @@ resolvers ++= Seq(
   Resolver.sbtPluginRepo("releases")
 )
 
-// Should go before Scala.js. An RC because sbt-protoc has no stable sbt 2 build yet.
-addSbtPlugin("com.thesamet" % "sbt-protoc" % "1.1.0-RC3")
+// Should go before Scala.js.
+addSbtPlugin("com.thesamet" % "sbt-protoc" % "1.1.0")
 
-libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0-alpha.8"
+libraryDependencies += "com.thesamet.scalapb" %% "compilerplugin" % "1.0.0"
 
 Seq(
   "com.eed3si9n"       % "sbt-assembly"             % "2.5.0",
@@ -24,7 +24,7 @@ Seq(
 val dockerJavaVersion = "3.7.1"
 
 libraryDependencies ++= Seq(
-  "com.fasterxml.jackson.module" %% "jackson-module-scala"              % "2.23.0",
+  "com.fasterxml.jackson.module" %% "jackson-module-scala"              % "2.23.1",
   "org.hjson"                     % "hjson"                             % "3.1.0",
   ("org.vafer"                    % "jdeb"                              % "1.15").artifacts(Artifact("jdeb", "jar", "jar")),
   "org.slf4j"                     % "jcl-over-slf4j"                    % "2.0.20",
