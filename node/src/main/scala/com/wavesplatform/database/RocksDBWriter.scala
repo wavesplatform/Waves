@@ -656,13 +656,7 @@ class RocksDBWriter(
 
       val activationWindowSize = settings.functionalitySettings.activationWindowSize(height)
       if (height % activationWindowSize == 0) {
-        val minVotes = settings.functionalitySettings.blocksForFeatureActivation(height)
-        val newlyApprovedFeatures = featureVotes(h)
-          .filterNot { case (featureId, _) => settings.functionalitySettings.preActivatedFeatures.contains(featureId) }
-          .collect {
-            case (featureId, voteCount) if voteCount + (if (blockMeta.getHeader.featureVotes.contains(featureId.toInt)) 1 else 0) >= minVotes =>
-              featureId -> h
-          }
+        val newlyApprovedFeatures = featuresApprovedWithBlock(h, blockMeta.getHeader.featureVotes.map(_.toShort))
 
         if (newlyApprovedFeatures.nonEmpty) {
           approvedFeaturesCache = newlyApprovedFeatures ++ approvedFeaturesCache
@@ -1448,6 +1442,21 @@ class RocksDBWriter(
   }
 
   override def loadHeightOf(blockId: ByteStr): Option[Int] = blockHeightCache.get(blockId)
+
+  private[wavesplatform] def featuresApprovedWithBlock(height: Height, blockVotes: Seq[Short]): Map[Short, Height] = {
+    val minVotes = this.blocksForFeatureActivation(height.toInt)
+    val previous = featureVotes(height)
+    // With a short window, the final block alone can meet the new threshold. Preserve the old candidate set before feature 27.
+    val candidates =
+      if (minVotes == 1 && this.isProvenInferenceActivated(height.toInt)) previous.keySet ++ blockVotes
+      else previous.keySet
+
+    candidates.iterator
+      .filterNot(settings.functionalitySettings.preActivatedFeatures.contains)
+      .filter(id => previous.getOrElse(id, 0) + (if (blockVotes.contains(id)) 1 else 0) >= minVotes)
+      .map(_ -> height)
+      .toMap
+  }
 
   override def featureVotes(height: Height): Map[Short, Int] = readOnly { db =>
     settings.functionalitySettings

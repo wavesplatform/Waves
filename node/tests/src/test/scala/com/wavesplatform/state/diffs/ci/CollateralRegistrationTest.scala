@@ -531,7 +531,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
 
   "Hearth work boost" - {
     def workBoostSettings(registry: Option[Address]) =
-      boostSettings.addFeatures(BlockchainFeatures.WorkBoost).configure(_.copy(hearthRegistryAddress = registry.map(_.toString)))
+      boostSettings.configure(_.copy(hearthRegistryAddress = registry.map(_.toString)))
 
     def unboosted(d: Domain, address: Address) = d.blockchain.effectiveBalance(address, 1000)
 
@@ -558,15 +558,13 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
         d.blockchain.generatingBalance(beneficiary.toAddress) shouldBe unboosted(d, beneficiary.toAddress)
       }
 
-    "ignores the registry work without the feature or the registry address" in {
-      for (settings <- Seq(boostSettings.configure(_.copy(hearthRegistryAddress = Some(secondAddress.toString))), workBoostSettings(None)))
-        withLedger(settings = settings) { (d, ledger) =>
-          import ledger.*
-          settleWork(d, ledger)
-          advanceTo(nextPeriod - 1)
-          d.blockchain.generatingBalance(beneficiary.toAddress) shouldBe unboosted(d, beneficiary.toAddress)
-        }
-    }
+    "ignores the registry work without the registry address" in
+      withLedger(settings = workBoostSettings(None)) { (d, ledger) =>
+        import ledger.*
+        settleWork(d, ledger)
+        advanceTo(nextPeriod - 1)
+        d.blockchain.generatingBalance(beneficiary.toAddress) shouldBe unboosted(d, beneficiary.toAddress)
+      }
 
   }
 
@@ -602,7 +600,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       withDomain(DomainPresets.settingsForRide(V9), time = TestTime().setTime(on)) { d =>
         d.appendBlock(createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = on)), fillStateHash = true))
         d.appendBlockE(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = on)) should produce(
-          "Ride V10 feature has not been activated yet"
+          s"${BlockchainFeatures.ProvenInference.description} feature has not been activated yet"
         )
       }
     }

@@ -8,6 +8,7 @@ import com.wavesplatform.block.{BlockHeader, SignedBlockHeader}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.explicitGet
 import com.wavesplatform.crypto.bls.BlsPublicKey
+import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.features.EstimatorProvider.EstimatorBlockchainExt
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.lang.script.Script
@@ -102,7 +103,9 @@ class ImmutableBlockchain(override val settings: BlockchainSettings, input: Ride
   override def finalizedHeightAt(at: Height): Option[Height] = ???
 
   override val activatedFeatures: ActivatedFeatures =
-    (settings.functionalitySettings.preActivatedFeatures ++ input.features.map(id => id -> height)).map((k, v) => k -> Height(v))
+    BlockchainFeatures.withFinality(
+      (settings.functionalitySettings.preActivatedFeatures ++ input.features.map(id => id -> height)).map((k, v) => k -> Height(v))
+    )
 
   private val assets = mkCache[IssuedAsset, Option[AssetDescription]] { assetId =>
     input.assets.get(assetId).map { info =>

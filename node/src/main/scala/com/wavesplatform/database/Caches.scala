@@ -10,6 +10,7 @@ import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.crypto.bls.BlsPublicKey
 import com.wavesplatform.database.protobuf.{BlockMetaExt, BlockMeta as PBBlockMeta}
+import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.protobuf.block.PBBlocks
 import com.wavesplatform.protobuf.toByteStr
 import com.wavesplatform.settings.DBSettings
@@ -232,7 +233,8 @@ abstract class Caches extends Blockchain, Storage, StrictLogging {
   @volatile
   protected var activatedFeaturesCache: Map[Short, Height] = loadActivatedFeatures()
   protected def loadActivatedFeatures(): Map[Short, Height]
-  override def activatedFeatures: Map[Short, Height] = activatedFeaturesCache
+  private[wavesplatform] def explicitFeatureActivations: Map[Short, Height] = activatedFeaturesCache
+  override def activatedFeatures: Map[Short, Height]                        = BlockchainFeatures.withFinality(explicitFeatureActivations)
 
   @volatile
   private var committedGeneratorsCache = Map.empty[GenerationPeriod, IndexedSeq[(Address, BlsPublicKey)]] // Only this and next periods

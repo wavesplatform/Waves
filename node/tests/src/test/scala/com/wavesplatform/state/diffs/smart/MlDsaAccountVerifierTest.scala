@@ -4,7 +4,7 @@ import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.Base58
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.db.WithState.AddrWithBalance
-import com.wavesplatform.features.BlockchainFeatures.RideV10
+import com.wavesplatform.features.BlockchainFeatures.ProvenInference
 import com.wavesplatform.lang.v1.compiler.TestCompiler
 import com.wavesplatform.settings.TestFunctionalitySettings
 import com.wavesplatform.test.PropSpec
@@ -29,7 +29,7 @@ class MlDsaAccountVerifierTest extends PropSpec with WithDomain {
     )
 
     val balances = AddrWithBalance.enoughBalances(account, recipient)
-    withDomain(domainSettingsWithFS(TestFunctionalitySettings.withFeatures(RideV10)), balances) { d =>
+    withDomain(domainSettingsWithFS(TestFunctionalitySettings.withFeatures(ProvenInference)), balances) { d =>
       d.appendAndAssertSucceed(TxHelpers.setScript(account, verifier))
 
       val unsigned = TxHelpers.transfer(account, recipient.toAddress, 1)

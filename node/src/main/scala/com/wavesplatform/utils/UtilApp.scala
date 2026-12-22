@@ -132,7 +132,7 @@ object UtilApp {
     import builder.*
 
     val bindPopToSenderOpt = opt[Unit]("bind-pop-to-sender")
-      .text("Bind a CommitToGeneration's proof of possession to its sender, required once Finality Improvements (27) is activated")
+      .text("Bind a CommitToGeneration's proof of possession to its sender, required once Proven Inference (27) is activated")
       .action((_, c) => c.copy(bindPopToSender = true))
 
     val mlDsaLevelValidation = (level: Int) =>

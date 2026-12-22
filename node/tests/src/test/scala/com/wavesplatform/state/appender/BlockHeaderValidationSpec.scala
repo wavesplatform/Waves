@@ -4,7 +4,7 @@ import com.wavesplatform.block.Block
 import com.wavesplatform.crypto
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.db.WithState.AddrWithBalance
-import com.wavesplatform.features.{BlockchainFeature, BlockchainFeatures}
+import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.history.Domain
 import com.wavesplatform.settings.WavesSettings
 import com.wavesplatform.state.Height
@@ -25,8 +25,8 @@ class BlockHeaderValidationSpec extends FlatSpec with WithDomain {
 
   private val notEnforcing: WavesSettings = DomainPresets.ConsensusImprovements
 
-  private def enforcingAt(activationHeight: Int, feature: BlockchainFeature = BlockchainFeatures.FinalityImprovements): WavesSettings =
-    notEnforcing.setFeaturesHeight(feature -> activationHeight)
+  private def enforcingAt(activationHeight: Int): WavesSettings =
+    notEnforcing.setFeaturesHeight(BlockchainFeatures.ProvenInference -> activationHeight)
 
   "Block header validation" should "reject a proto block with duplicate feature votes" in
     withDomain(enforcingAt(0), AddrWithBalance.enoughBalances(miner)) { d =>
@@ -38,13 +38,6 @@ class BlockHeaderValidationSpec extends FlatSpec with WithDomain {
         case Left(GenericError(err)) if err.contains("Duplicates in feature votes") =>
       }
       d.lastBlockId should not be b.id()
-    }
-
-  it should "reject duplicate feature votes after Ride V10 activation" in
-    withDomain(enforcingAt(0, BlockchainFeatures.RideV10), AddrWithBalance.enoughBalances(miner)) { d =>
-      d.appender.appendBlockWithoutFallback(blockWithVotes(d, Seq(feature, feature))) should matchPattern {
-        case Left(GenericError(err)) if err.contains("Duplicates in feature votes") =>
-      }
     }
 
   it should "reject a proto block with unsorted feature votes" in
@@ -61,7 +54,7 @@ class BlockHeaderValidationSpec extends FlatSpec with WithDomain {
       d.lastBlockId shouldBe b.id()
     }
 
-  it should "not be enforced before Finality Improvements activation" in {
+  it should "not be enforced before Proven Inference activation" in {
     val enforceAfter = 3
     withDomain(enforcingAt(enforceAfter + 1), AddrWithBalance.enoughBalances(miner)) { d =>
       d.blockchain.height shouldBe 1

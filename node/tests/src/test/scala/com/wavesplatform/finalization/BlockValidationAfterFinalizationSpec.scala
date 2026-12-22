@@ -23,7 +23,7 @@ class BlockValidationAfterFinalizationSpec extends BaseFinalizationSpec {
     )
 
   "should append a valid block" - {
-    "with conflicting endorsement of poor generator before Finality Improvements" in new BaseTest {
+    "with conflicting endorsement of poor generator before Proven Inference" in new BaseTest {
       override def continue(d: Domain): Unit = {
         d.makeGenerator2Poor()
 
@@ -99,8 +99,8 @@ class BlockValidationAfterFinalizationSpec extends BaseFinalizationSpec {
       }
     }.run()
 
-    "with conflicting endorsement of poor generator since Finality Improvements" in new BaseTest {
-      override def settings: WavesSettings = defaultSettings.addFeatures(BlockchainFeatures.FinalityImprovements)
+    "with conflicting endorsement of poor generator since Proven Inference" in new BaseTest {
+      override def settings: WavesSettings = defaultSettings.addFeatures(BlockchainFeatures.ProvenInference)
 
       override def continue(d: Domain): Unit = {
         d.makeGenerator2Poor()
@@ -113,8 +113,8 @@ class BlockValidationAfterFinalizationSpec extends BaseFinalizationSpec {
       }
     }.run()
 
-    "with conflicting endorsement of poor generator in microblock since Finality Improvements" in new BaseTest {
-      override def settings: WavesSettings = defaultSettings.addFeatures(BlockchainFeatures.FinalityImprovements)
+    "with conflicting endorsement of poor generator in microblock since Proven Inference" in new BaseTest {
+      override def settings: WavesSettings = defaultSettings.addFeatures(BlockchainFeatures.ProvenInference)
 
       override def continue(d: Domain): Unit = {
         d.makeGenerator2Poor()
@@ -296,7 +296,7 @@ class BlockValidationAfterFinalizationSpec extends BaseFinalizationSpec {
 
     def run(): Unit = withDomain(settings, AddrWithBalance.enoughBalances(allGenerators*)) { d =>
       log.debug(s"Append block 2 with commitments")
-      val senderBound = settings.blockchainSettings.functionalitySettings.preActivatedFeatures.contains(BlockchainFeatures.FinalityImprovements.id)
+      val senderBound = settings.blockchainSettings.functionalitySettings.preActivatedFeatures.contains(BlockchainFeatures.ProvenInference.id)
       val txs         = committedGenerators.map(x => TxHelpers.commitToGeneration(generationPeriodStart = Height(3), x, senderBound = senderBound))
       val block2WithCommitments = d.createBlock(txs, generator = notCommittedGenerator, strictTime = true)
       d.appender.appendBlock(block2WithCommitments)

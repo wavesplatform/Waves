@@ -20,7 +20,7 @@ class TransactionFactoryCommitToGenerationSpec extends FreeSpec with WithDomain 
     tx.commitmentSignature.verifyBasic(tx.popMessage(senderBound), tx.endorserPublicKey).isRight
 
   "a signed commitment's proof of possession" - {
-    "is not bound to the sender before Finality Improvements" in
+    "is not bound to the sender before Proven Inference" in
       withDomain(DomainPresets.DeterministicFinality, AddrWithBalance.enoughBalances(sender)) { d =>
         val tx = sign(senderBound = false)
         popVerifies(tx, senderBound = false) shouldBe true
@@ -28,9 +28,9 @@ class TransactionFactoryCommitToGenerationSpec extends FreeSpec with WithDomain 
         d.appendAndAssertSucceed(tx)
       }
 
-    "is bound to the sender since Finality Improvements" in
-      withDomain(DomainPresets.FinalityImprovements, AddrWithBalance.enoughBalances(sender)) { d =>
-        d.blockchain.isFeatureActivated(BlockchainFeatures.FinalityImprovements, d.blockchain.height + 1) shouldBe true
+    "is bound to the sender since Proven Inference" in
+      withDomain(DomainPresets.ProvenInference, AddrWithBalance.enoughBalances(sender)) { d =>
+        d.blockchain.isFeatureActivated(BlockchainFeatures.ProvenInference, d.blockchain.height + 1) shouldBe true
         val tx = sign(senderBound = true)
         popVerifies(tx, senderBound = true) shouldBe true
         popVerifies(tx, senderBound = false) shouldBe false

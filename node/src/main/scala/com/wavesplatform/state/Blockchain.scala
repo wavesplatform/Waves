@@ -219,13 +219,26 @@ object Blockchain {
     def isFeatureActivated(feature: BlockchainFeature, height: Int = blockchain.height): Boolean =
       blockchain.activatedFeatures.get(feature.id).exists(_ <= Height(height))
 
-    def isFinalityImprovementsActivated(height: Int = blockchain.height): Boolean =
-      isFeatureActivated(BlockchainFeatures.FinalityImprovements, height) || isFeatureActivated(BlockchainFeatures.RideV10, height)
+    def isProvenInferenceActivated(height: Int = blockchain.height): Boolean =
+      isFeatureActivated(BlockchainFeatures.ProvenInference, height)
 
     def activatedFeaturesAt(height: Int): Set[Short] =
       blockchain.activatedFeatures.collect {
         case (featureId, activationHeight) if Height(height) >= activationHeight => featureId
       }.toSet
+
+    def blocksForFeatureActivation(height: Int): Int = {
+      val fs         = blockchain.settings.functionalitySettings
+      val configured = fs.blocksForFeatureActivation(height)
+      if (isProvenInferenceActivated(height)) (fs.activationWindowSize(height) * 2L / 3).toInt.max(1).min(configured)
+      else configured
+    }
+
+    def featuresToVote(supported: Seq[Short]): Seq[Short] = {
+      val preActivated = blockchain.settings.functionalitySettings.preActivatedFeatures.keySet
+      val excluded     = blockchain.approvedFeatures.keySet ++ preActivated ++ activatedFeaturesAt(blockchain.height)
+      supported.filter(BlockchainFeatures.implemented).filterNot(excluded).sorted
+    }
 
     def featureStatus(feature: Short, height: Int): BlockchainFeatureStatus =
       if (blockchain.activatedFeatures.get(feature).exists(_ <= Height(height))) BlockchainFeatureStatus.Activated
@@ -283,15 +296,13 @@ object Blockchain {
     def strictEthSignatureChecks: Boolean =
       Seq(
         BlockchainFeatures.DeterministicFinality,
-        BlockchainFeatures.AdjustedBlockRewardDistribution,
-        BlockchainFeatures.FinalityImprovements,
-        BlockchainFeatures.RideV10
+        BlockchainFeatures.AdjustedBlockRewardDistribution
       )
         .exists(isFeatureActivated(_))
 
-    // AdjustedBlockRewardDistribution supersedes BoostBlockReward: the block reward it votes on is already the full amount issued per block
+    // Features 26 and 27 vote on the full amount issued per block.
     def blockRewardBoost(height: Height): Int =
-      if (isFeatureActivated(BlockchainFeatures.AdjustedBlockRewardDistribution, height.toInt)) 1
+      if (isProvenInferenceActivated(height.toInt) || isFeatureActivated(BlockchainFeatures.AdjustedBlockRewardDistribution, height.toInt)) 1
       else
         blockchain
           .featureActivationHeight(BlockchainFeatures.BoostBlockReward)

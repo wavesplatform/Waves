@@ -11,6 +11,7 @@ import com.wavesplatform.crypto.bls.BlsPublicKey
 import com.wavesplatform.events.protobuf.BlockchainUpdated
 import com.wavesplatform.events.protobuf.BlockchainUpdated.Append.Body
 import com.wavesplatform.events.protobuf.BlockchainUpdated.Update
+import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.features.EstimatorProvider.*
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.lang.script.Script
@@ -120,7 +121,7 @@ class LazyBlockchain[TagT] private (
   override def finalizedHeightAt(at: Height): Option[Height] = None // TODO:
 
   // Ride: environment initialization
-  override def activatedFeatures: ActivatedFeatures = currentActivatedFeatures.get()
+  override def activatedFeatures: ActivatedFeatures = BlockchainFeatures.withFinality(currentActivatedFeatures.get())
 
   // Ride: assetInfo
   override def assetDescription(asset: IssuedAsset): Option[AssetDescription] = db

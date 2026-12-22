@@ -319,7 +319,7 @@ case class Domain(
     val period  = nextBlockPeriod.next
     val pending = generators.filterNot(g => blockchain.committedGenerators(period).exists(_._1 == g.toAddress))
     if (pending.nonEmpty) {
-      val senderBound = blockchain.isFinalityImprovementsActivated(blockchain.height + 1)
+      val senderBound = blockchain.isProvenInferenceActivated(blockchain.height + 1)
       appendAndAssertSucceed(
         pending.map(g => TxHelpers.commitToGeneration(period.start, g, timestamp = lastBlock.header.timestamp, senderBound = senderBound))*
       )

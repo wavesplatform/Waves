@@ -887,7 +887,7 @@ class TransactionsRouteSpec
         (jsObject \ "endorserPublicKey").as[String] shouldBe blsKP.publicKey.base58
         (jsObject \ "commitmentSignature").asOpt[String] shouldBe defined
 
-        // Finality Improvements is not activated here, so the proof does not name the sender
+        // Proven Inference is not activated here, so the proof does not name the sender
         val tx = TransactionFactory.parseRequest(jsObject).explicitGet().asInstanceOf[CommitToGenerationTransaction]
         tx.commitmentSignature.verifyBasic(tx.popMessage(senderBound = false), tx.endorserPublicKey) shouldBe a[Right[?, ?]]
       }

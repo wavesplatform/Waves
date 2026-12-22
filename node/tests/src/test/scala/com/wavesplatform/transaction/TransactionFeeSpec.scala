@@ -6,7 +6,7 @@ import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.db.WithState.AddrWithBalance
 import com.wavesplatform.features.BlockchainFeatures as BF
-import com.wavesplatform.features.BlockchainFeatures.RideV10
+import com.wavesplatform.features.BlockchainFeatures.ProvenInference
 import com.wavesplatform.history.settingsWithFeatures
 import com.wavesplatform.lang.directives.values.V5
 import com.wavesplatform.lang.v1.compiler.TestCompiler
@@ -49,7 +49,7 @@ class TransactionFeeSpec extends FreeSpec with WithDomain {
       val tx = TxHelpers.transfer(sender, recipient.toAddress, 1).copy(proofs = Proofs(ByteStr(Array.fill(1025)(1.toByte))))
 
       withDomain(
-        domainSettingsWithFS(TestFunctionalitySettings.withFeatures(RideV10)),
+        domainSettingsWithFS(TestFunctionalitySettings.withFeatures(ProvenInference)),
         Seq(AddrWithBalance(sender.toAddress, 10.waves), AddrWithBalance(recipient.toAddress, 10.waves))
       ) { d =>
         CommonValidation.validateProofSize(d.blockchain, tx) shouldBe Right(())
@@ -66,7 +66,7 @@ class TransactionFeeSpec extends FreeSpec with WithDomain {
       val allowed = TxHelpers.transfer(sender).copy(proofs = Proofs(ByteStr(Array.fill(Proofs.MaxProofSizeRideV10)(1.toByte))))
       val oversized = TxHelpers.transfer(sender).copy(proofs = Proofs(ByteStr(Array.fill(Proofs.MaxProofSizeRideV10 + 1)(1.toByte))))
 
-      withDomain(domainSettingsWithFS(TestFunctionalitySettings.withFeatures(RideV10)), Seq(AddrWithBalance(sender.toAddress, 10.waves))) { d =>
+      withDomain(domainSettingsWithFS(TestFunctionalitySettings.withFeatures(ProvenInference)), Seq(AddrWithBalance(sender.toAddress, 10.waves))) { d =>
         CommonValidation.validateProofSize(d.blockchain, allowed) shouldBe Right(())
         CommonValidation.validateProofSize(d.blockchain, oversized) shouldBe Left(ToBigProof(Proofs.MaxProofSizeRideV10, Proofs.MaxProofSizeRideV10 + 1))
       }

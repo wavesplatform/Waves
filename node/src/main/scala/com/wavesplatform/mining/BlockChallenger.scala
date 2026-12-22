@@ -6,7 +6,6 @@ import com.wavesplatform.account.{Address, SeedKeyPair}
 import com.wavesplatform.block.{Block, ChallengedHeader, FinalizationVoting}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.consensus.PoSSelector
-import com.wavesplatform.features.BlockchainFeatures
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.metrics.BlockStats
 import com.wavesplatform.network.*
@@ -187,7 +186,7 @@ class BlockChallengerImpl(
         consensusData.generationSignature,
         txs,
         bestMinerAccount,
-        blockFeatures(blockchainUpdater, settings),
+        blockchainUpdater.featuresToVote(settings.featuresSettings.supported),
         blockRewardVote(settings),
         stateHash = None,
         challengedHeader = None,
@@ -224,7 +223,7 @@ class BlockChallengerImpl(
         consensusData.generationSignature,
         txs,
         bestMinerAccount,
-        blockFeatures(blockchainUpdater, settings),
+        blockchainUpdater.featuresToVote(settings.featuresSettings.supported),
         blockRewardVote(settings),
         Some(stateHash),
         Some(
@@ -249,15 +248,6 @@ class BlockChallengerImpl(
   }.flatMap {
     case res @ Right(block) => waitForTimeAlign(block.header.timestamp, timeDrift).map(_ => res)
     case err @ Left(_)      => Task(err)
-  }
-
-  private def blockFeatures(blockchain: Blockchain, settings: WavesSettings): Seq[Short] = {
-    val exclude = blockchain.approvedFeatures.keySet ++ settings.blockchainSettings.functionalitySettings.preActivatedFeatures.keySet
-
-    settings.featuresSettings.supported
-      .filterNot(exclude)
-      .filter(BlockchainFeatures.implemented)
-      .sorted
   }
 
   private def blockRewardVote(settings: WavesSettings): Long =
