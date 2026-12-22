@@ -287,7 +287,7 @@ package object appender {
 
   // Proto blocks are decoded without Validators.validateBlock, unlike legacy ones (see Block.parseBytes)
   private def validateBlockHeader(height: Height, block: Block, blockchain: Blockchain): Either[ValidationError, Unit] =
-    if (blockchain.isFinalityImprovementsActivated(height.toInt)) Validators.validateBlock(block).map(_ => ())
+    if (blockchain.isProvenInferenceActivated(height.toInt)) Validators.validateBlock(block).map(_ => ())
     else Either.unit
 
   private def validateChallengedHeader(block: Block, blockchain: Blockchain): Either[ValidationError, Unit] =
@@ -351,7 +351,7 @@ package object appender {
 
   /** @param acceptedConflicts
     *   conflicts the liquid block already carries, which NG's generator set has dropped. Only these are exempt from the balance check since
-    *   [[com.wavesplatform.features.BlockchainFeatures.FinalityImprovements]]. Before activation, the exemption tested the voting being
+    *   [[com.wavesplatform.features.BlockchainFeatures.ProvenInference]]. Before activation, the exemption tested the voting being
     *   validated, so it covered every conflict.
     */
   def validateFinalizationVoting(
@@ -394,7 +394,7 @@ package object appender {
 
           knownConflictGenerators = blockchain.conflictGenerators(blockGenerationPeriod).upTo(blockHeight)
           balanceExempt: (GeneratorIndex => Boolean) =
-            if (blockchain.isFinalityImprovementsActivated(blockHeight.toInt)) acceptedConflicts.contains
+            if (blockchain.isProvenInferenceActivated(blockHeight.toInt)) acceptedConflicts.contains
             else fv.conflictingEndorsers.contains
           _ <- fv.conflict.traverse(
             validateConflictingEndorsement(

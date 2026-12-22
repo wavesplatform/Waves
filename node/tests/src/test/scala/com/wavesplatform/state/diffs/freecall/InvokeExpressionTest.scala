@@ -267,9 +267,9 @@ class InvokeExpressionTest extends PropSpec with ScalaCheckPropertyChecks with W
     val invoke = TxHelpers.invokeExpression(expression)
     withDomain(ContinuationTransaction) { d =>
       d.helpers.creditWavesToDefaultSigner()
-      d.appendAndCatchError(invoke).toString should include(s"${BlockchainFeatures.FinalityImprovements.description} feature has not been activated yet")
+      d.appendAndCatchError(invoke).toString should include(s"${BlockchainFeatures.ProvenInference.description} feature has not been activated yet")
     }
-    withDomain(ContinuationTransaction.addFeatures(BlockchainFeatures.FinalityImprovements)) { d =>
+    withDomain(ContinuationTransaction.addFeatures(BlockchainFeatures.ProvenInference)) { d =>
       d.helpers.creditWavesToDefaultSigner()
       d.appendAndAssertSucceed(invoke)
     }

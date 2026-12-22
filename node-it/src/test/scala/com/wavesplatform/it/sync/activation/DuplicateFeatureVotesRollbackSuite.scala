@@ -21,7 +21,7 @@ import scala.concurrent.Await
 import scala.concurrent.duration.DurationInt
 
 /** The miner refuses to forge a block with duplicate feature votes, so the test forges all blocks itself and sends them to the node by network.
-  * Before Finality Improvements (27) activates the header validation such blocks are accepted, and every duplicate is counted as a separate vote.
+  * Before Proven Inference (27) activates the header validation such blocks are accepted, and every duplicate is counted as a separate vote.
   */
 class DuplicateFeatureVotesRollbackSuite extends BaseFreeSpec with ActivationStatusRequest with ReportingTestName {
   private val votingInterval      = 4

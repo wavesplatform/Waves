@@ -1448,7 +1448,7 @@ class RocksDBWriter(
     val previous = featureVotes(height)
     // With a short window, the final block alone can meet the new threshold. Preserve the old candidate set before feature 27.
     val candidates =
-      if (minVotes == 1 && this.isFinalityImprovementsActivated(height.toInt)) previous.keySet ++ blockVotes
+      if (minVotes == 1 && this.isProvenInferenceActivated(height.toInt)) previous.keySet ++ blockVotes
       else previous.keySet
 
     candidates.iterator

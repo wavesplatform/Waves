@@ -10,7 +10,7 @@ object RideVersionProvider {
   /** Ordered from the latest version down. */
   val actualVersionByFeature: Seq[(BlockchainFeature, StdLibVersion)] =
     List(
-      FinalityImprovements    -> V10,
+      ProvenInference         -> V10,
       DeterministicFinality   -> V9,
       LightNode               -> V8,
       BlockRewardDistribution -> V7,

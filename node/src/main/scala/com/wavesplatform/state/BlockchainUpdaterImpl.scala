@@ -192,7 +192,7 @@ class BlockchainUpdaterImpl(
         .orElse(lastBlockReward)
         .map { reward =>
           // Reset once, including the first rewarded block when feature 27 is pre-activated. Voting continues from there.
-          this.featureActivationHeight(BlockchainFeatures.FinalityImprovements) match {
+          this.featureActivationHeight(BlockchainFeatures.ProvenInference) match {
             case Some(h) if h <= nextHeight =>
               if (h == nextHeight || lastBlockReward.isEmpty) BlockRewardCalculator.Feature27Distribution.fullReward else reward
             case _ if this.featureActivationHeight(BlockchainFeatures.AdjustedBlockRewardDistribution).contains(nextHeight) =>

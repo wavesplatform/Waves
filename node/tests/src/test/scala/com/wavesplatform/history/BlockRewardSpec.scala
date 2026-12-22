@@ -1488,7 +1488,7 @@ class BlockRewardSpec extends FreeSpec with WithDomain {
           RewardsSettings(1000, 1000, 6.waves, 0.5.waves, 4),
           boostBlockReward = true,
           feature26Height = activation26
-        ).setFeaturesHeight(BlockchainFeatures.FinalityImprovements -> 8)
+        ).setFeaturesHeight(BlockchainFeatures.ProvenInference -> 8)
 
         withDomain(settings, Seq(AddrWithBalance(blockMiner.toAddress, initialMinerBalance))) { d =>
           (2 to 7).foreach(_ => d.appendKeyBlock(blockMiner))
@@ -1503,7 +1503,7 @@ class BlockRewardSpec extends FreeSpec with WithDomain {
 
     "keeps voted rewards when feature 26 activates later and splits the remainder 10 to 1" in withDomain(
       adjustedDistributionSettings(RewardsSettings(5, 5, 6.waves, 11.waves, 4), feature26Height = Some(11))
-        .setFeaturesHeight(BlockchainFeatures.FinalityImprovements -> 0),
+        .setFeaturesHeight(BlockchainFeatures.ProvenInference -> 0),
       Seq(AddrWithBalance(blockMiner.toAddress, initialMinerBalance))
     ) { d =>
       (2 to 5).foreach(_ => appendVotingBlock(d)(8.waves, 20.waves, 2.waves))
@@ -1515,7 +1515,7 @@ class BlockRewardSpec extends FreeSpec with WithDomain {
 
     "gives the XTN share to the miner after buyback ceases" in withDomain(
       adjustedDistributionSettings(RewardsSettings(1000, 1000, 6.waves, 0.5.waves, 4), ceaseXtnBuyback = true)
-        .setFeaturesHeight(BlockchainFeatures.FinalityImprovements -> 2),
+        .setFeaturesHeight(BlockchainFeatures.ProvenInference -> 2),
       Seq(AddrWithBalance(blockMiner.toAddress, initialMinerBalance))
     ) { d =>
       appendVotingBlock(d)(10.waves, 20.waves, 0L)

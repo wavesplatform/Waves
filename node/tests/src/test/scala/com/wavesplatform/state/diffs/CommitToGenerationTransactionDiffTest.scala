@@ -74,14 +74,14 @@ class CommitToGenerationTransactionDiffTest extends FreeSpec with WithDomain {
       tx.copy(proofs = Proofs(crypto.sign(otherSender.privateKey, tx.bodyBytes())))
     }
 
-    "is not bound to the sender before Finality Improvements" in
+    "is not bound to the sender before Proven Inference" in
       withDomain(DeterministicFinality, AddrWithBalance.enoughBalances(sender, otherSender)) { d =>
         d.appendBlockE(TxHelpers.commitToGeneration(periodStart, sender, senderBound = true)) should produce("Invalid commitment signature")
         d.appendBlock(copied(TxHelpers.commitToGeneration(periodStart, sender)))
       }
 
-    "is bound to the sender since Finality Improvements" in
-      withDomain(DomainPresets.FinalityImprovements, AddrWithBalance.enoughBalances(sender, otherSender)) { d =>
+    "is bound to the sender since Proven Inference" in
+      withDomain(DomainPresets.ProvenInference, AddrWithBalance.enoughBalances(sender, otherSender)) { d =>
         d.appendBlockE(TxHelpers.commitToGeneration(periodStart, sender)) should produce("Invalid commitment signature")
 
         val original = TxHelpers.commitToGeneration(periodStart, sender, senderBound = true)
@@ -92,7 +92,7 @@ class CommitToGenerationTransactionDiffTest extends FreeSpec with WithDomain {
     "switches to the bound form at the activation height" in {
       val activationHeight = 4
       withDomain(
-        DeterministicFinality.setFeaturesHeight(BlockchainFeatures.FinalityImprovements -> activationHeight),
+        DeterministicFinality.setFeaturesHeight(BlockchainFeatures.ProvenInference -> activationHeight),
         AddrWithBalance.enoughBalances(sender, otherSender)
       ) { d =>
         while (d.blockchain.height < activationHeight - 2) d.appendBlock()

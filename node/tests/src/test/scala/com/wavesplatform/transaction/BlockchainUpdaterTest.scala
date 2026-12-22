@@ -4,7 +4,7 @@ import com.wavesplatform.block.Block
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.features.BlockchainFeatureStatus
-import com.wavesplatform.features.BlockchainFeatures.{DeterministicFinality, FinalityImprovements}
+import com.wavesplatform.features.BlockchainFeatures.{DeterministicFinality, ProvenInference}
 import com.wavesplatform.history
 import com.wavesplatform.history.Domain.BlockchainUpdaterExt
 import com.wavesplatform.state.*
@@ -83,7 +83,7 @@ class BlockchainUpdaterTest extends FreeSpec with HistoryTest with WithDomain wi
     withDomain(WavesSettings.configure(_.copy(featureCheckBlocksPeriod = 3, blocksForFeatureActivation = 2))) { d =>
       val b = d.blockchainUpdater
       d.appendBlock(genesisBlock)
-      (1 to 2).foreach(_ => d.appendBlock(getNextTestBlockWithVotes(b, Seq(FinalityImprovements.id))))
+      (1 to 2).foreach(_ => d.appendBlock(getNextTestBlockWithVotes(b, Seq(ProvenInference.id))))
 
       b.featureActivationHeight(DeterministicFinality) shouldBe Some(Height(6))
       d.appendBlock(getNextTestBlock(b))
@@ -99,7 +99,7 @@ class BlockchainUpdaterTest extends FreeSpec with HistoryTest with WithDomain wi
   "a vote can activate finality before a scheduled feature 27" in {
     val settings = WavesSettings
       .configure(_.copy(featureCheckBlocksPeriod = 3, blocksForFeatureActivation = 2))
-      .setFeaturesHeight(FinalityImprovements -> 9)
+      .setFeaturesHeight(ProvenInference -> 9)
     withDomain(settings) { d =>
       val b = d.blockchainUpdater
       d.appendBlock(genesisBlock)
@@ -116,9 +116,9 @@ class BlockchainUpdaterTest extends FreeSpec with HistoryTest with WithDomain wi
     withDomain(settings) { d =>
       val b = d.blockchainUpdater
       d.appendBlock(genesisBlock)
-      (1 to 3).foreach(_ => d.appendBlock(getNextTestBlockWithVotes(b, Seq(1, FinalityImprovements.id))))
-      d.appendBlock(getNextTestBlockWithVotes(b, Seq(FinalityImprovements.id)))
-      b.featureActivationHeight(FinalityImprovements) shouldBe Some(Height(10))
+      (1 to 3).foreach(_ => d.appendBlock(getNextTestBlockWithVotes(b, Seq(1, ProvenInference.id))))
+      d.appendBlock(getNextTestBlockWithVotes(b, Seq(ProvenInference.id)))
+      b.featureActivationHeight(ProvenInference) shouldBe Some(Height(10))
       b.featureApprovalHeight(1) shouldBe None
 
       (1 to 2).foreach(_ => d.appendBlock(getNextTestBlockWithVotes(b, Seq(1, 2))))
@@ -136,7 +136,7 @@ class BlockchainUpdaterTest extends FreeSpec with HistoryTest with WithDomain wi
   "feature 27 uses the doubled interval before rounding the threshold down" in {
     val settings = WavesSettings
       .configure(_.copy(featureCheckBlocksPeriod = 4, blocksForFeatureActivation = 4, doubleFeaturesPeriodsAfterHeight = 8))
-      .setFeaturesHeight(FinalityImprovements -> 5)
+      .setFeaturesHeight(ProvenInference -> 5)
     withDomain(settings) { d =>
       d.blockchain.blocksForFeatureActivation(4) shouldBe 4
       d.blockchain.blocksForFeatureActivation(5) shouldBe 2
@@ -148,7 +148,7 @@ class BlockchainUpdaterTest extends FreeSpec with HistoryTest with WithDomain wi
     for ((window, votes) <- Seq((1, 1), (100, 40))) {
       val settings = WavesSettings
         .configure(_.copy(featureCheckBlocksPeriod = window, blocksForFeatureActivation = votes))
-        .setFeaturesHeight(FinalityImprovements -> 0)
+        .setFeaturesHeight(ProvenInference -> 0)
       withDomain(settings) { d =>
         d.blockchain.blocksForFeatureActivation(window) shouldBe votes
       }
@@ -156,7 +156,7 @@ class BlockchainUpdaterTest extends FreeSpec with HistoryTest with WithDomain wi
   }
 
   "feature 27 counts a single deciding vote in the last block of a two-block window" in {
-    val settings = WavesSettings.withActivationPeriod(2).setFeaturesHeight(FinalityImprovements -> 0)
+    val settings = WavesSettings.withActivationPeriod(2).setFeaturesHeight(ProvenInference -> 0)
     withDomain(settings) { d =>
       d.appendBlock(genesisBlock)
       d.appendBlock(getNextTestBlockWithVotes(d.blockchain, Seq(1)))

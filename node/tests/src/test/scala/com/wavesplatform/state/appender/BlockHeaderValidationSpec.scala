@@ -26,7 +26,7 @@ class BlockHeaderValidationSpec extends FlatSpec with WithDomain {
   private val notEnforcing: WavesSettings = DomainPresets.ConsensusImprovements
 
   private def enforcingAt(activationHeight: Int): WavesSettings =
-    notEnforcing.setFeaturesHeight(BlockchainFeatures.FinalityImprovements -> activationHeight)
+    notEnforcing.setFeaturesHeight(BlockchainFeatures.ProvenInference -> activationHeight)
 
   "Block header validation" should "reject a proto block with duplicate feature votes" in
     withDomain(enforcingAt(0), AddrWithBalance.enoughBalances(miner)) { d =>
@@ -54,7 +54,7 @@ class BlockHeaderValidationSpec extends FlatSpec with WithDomain {
       d.lastBlockId shouldBe b.id()
     }
 
-  it should "not be enforced before Finality Improvements activation" in {
+  it should "not be enforced before Proven Inference activation" in {
     val enforceAfter = 3
     withDomain(enforcingAt(enforceAfter + 1), AddrWithBalance.enoughBalances(miner)) { d =>
       d.blockchain.height shouldBe 1

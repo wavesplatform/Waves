@@ -12,7 +12,7 @@ import com.wavesplatform.transaction.TxHelpers
 
 class Feature27Spec extends FreeSpec with WithDomain {
   "feature 27 activates finality and Ride V10 at the same height" in {
-    withDomain(TransactionStateSnapshot.setFeaturesHeight(FinalityImprovements -> 2), AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
+    withDomain(TransactionStateSnapshot.setFeaturesHeight(ProvenInference -> 2), AddrWithBalance.enoughBalances(TxHelpers.defaultSigner)) { d =>
       val supported = Seq[Short](25, 27, 28, 29)
       d.blockchain.featuresToVote(supported) shouldBe Seq(DeterministicFinality.id)
       d.blockchain.actualRideVersion shouldBe V8
@@ -29,7 +29,7 @@ class Feature27Spec extends FreeSpec with WithDomain {
 
   "feature 27 preserves earlier finality and brings later finality forward" in {
     for (height <- Seq(1, 3)) {
-      val settings = TransactionStateSnapshot.setFeaturesHeight(DeterministicFinality -> height, FinalityImprovements -> 2)
+      val settings = TransactionStateSnapshot.setFeaturesHeight(DeterministicFinality -> height, ProvenInference -> 2)
       withDomain(settings) { d =>
         d.blockchain.generationPeriodOf(Height(2)).value.activation shouldBe Height(height.min(2))
       }
@@ -37,7 +37,7 @@ class Feature27Spec extends FreeSpec with WithDomain {
   }
 
   "only feature 27 is available for voting on the combined changes" in {
-    BlockchainFeatures.feature(27) shouldBe Some(FinalityImprovements)
+    BlockchainFeatures.feature(27) shouldBe Some(ProvenInference)
     BlockchainFeatures.feature(28) shouldBe None
     BlockchainFeatures.feature(29) shouldBe None
   }

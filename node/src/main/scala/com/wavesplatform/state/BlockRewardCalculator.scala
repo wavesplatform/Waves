@@ -92,7 +92,7 @@ object BlockRewardCalculator {
       xtnBuybackAddress: Option[Address],
       blockchain: Blockchain
   ): BlockRewardShares = {
-    val feature27Height = blockchain.featureActivationHeight(BlockchainFeatures.FinalityImprovements).getOrElse(Height(Int.MaxValue))
+    val feature27Height = blockchain.featureActivationHeight(BlockchainFeatures.ProvenInference).getOrElse(Height(Int.MaxValue))
     val blockRewardDistributionHeight =
       blockchain.featureActivationHeight(BlockchainFeatures.BlockRewardDistribution).fold(feature27Height)(_.min(feature27Height))
     val cappedRewardHeight    = blockchain.featureActivationHeight(BlockchainFeatures.CappedReward).getOrElse(Height(Int.MaxValue))

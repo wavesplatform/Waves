@@ -32,7 +32,7 @@ object BlockchainFeatures {
   val EcrecoverFix                    = BlockchainFeature(24, "ecrecover fix")
   val DeterministicFinality           = BlockchainFeature(25, "Deterministic Finality & RIDE V9")
   val AdjustedBlockRewardDistribution = BlockchainFeature(26, "Adjusted Block Reward Distribution")
-  val FinalityImprovements            = BlockchainFeature(27, "Finality Improvements, Ride V10, Work Boost and Block Reward Distribution")
+  val ProvenInference                 = BlockchainFeature(27, "RIDE V10, Proven Inference and Finality Improvements")
 
   // Not exposed
   val LeaseExpiration         = BlockchainFeature(30, "Lease Expiration")
@@ -68,7 +68,7 @@ object BlockchainFeatures {
     EcrecoverFix,
     DeterministicFinality,
     AdjustedBlockRewardDistribution,
-    FinalityImprovements
+    ProvenInference
   ).map(f => f.id -> f).toMap
 
   val implemented: Set[Short] = dict.keySet
@@ -77,7 +77,7 @@ object BlockchainFeatures {
 
   // Derive finality on read so rolling back feature 27 restores the independent activation of 25.
   def withFinality(features: Map[Short, Height]): Map[Short, Height] =
-    features.get(FinalityImprovements.id) match {
+    features.get(ProvenInference.id) match {
       case Some(height) if features.get(DeterministicFinality.id).forall(_ > height) => features.updated(DeterministicFinality.id, height)
       case _                                                                         => features
     }

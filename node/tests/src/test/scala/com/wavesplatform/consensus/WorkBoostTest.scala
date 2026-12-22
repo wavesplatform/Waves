@@ -47,7 +47,7 @@ class WorkBoostTest extends FreeSpec with WithDomain {
 
   private def settings(registryAddress: Option[Address] = Some(registry.toAddress)) =
     DeterministicFinality
-      .addFeatures(BlockchainFeatures.FinalityImprovements)
+      .addFeatures(BlockchainFeatures.ProvenInference)
       .configure(_.copy(generationPeriodLength = 32, hearthRegistryAddress = registryAddress.map(_.toString)))
 
   extension (d: Domain) {
@@ -75,7 +75,7 @@ class WorkBoostTest extends FreeSpec with WithDomain {
     )
 
     "ignores recorded work when only feature 25 is active" in {
-      withDomain(settings().setFeaturesHeight(BlockchainFeatures.FinalityImprovements -> 100), balances) { d =>
+      withDomain(settings().setFeaturesHeight(BlockchainFeatures.ProvenInference -> 100), balances) { d =>
         val period = d.nextBlockPeriod
         d.recordWork(registry, period, first -> 1L)
         d.advanceTo(period.end.toInt)

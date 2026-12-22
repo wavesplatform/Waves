@@ -600,7 +600,7 @@ class CollateralRegistrationTest extends FreeSpec with WithDomain {
       withDomain(DomainPresets.settingsForRide(V9), time = TestTime().setTime(on)) { d =>
         d.appendBlock(createGenesisWithStateHash(Seq(genesis(secondAddress, timestamp = on)), fillStateHash = true))
         d.appendBlockE(setScript(secondSigner, registry, fee = 0.05.waves, timestamp = on)) should produce(
-          s"${BlockchainFeatures.FinalityImprovements.description} feature has not been activated yet"
+          s"${BlockchainFeatures.ProvenInference.description} feature has not been activated yet"
         )
       }
     }

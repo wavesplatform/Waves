@@ -12,7 +12,7 @@ import play.api.libs.json.*
 object TransactionFactory {
 
   /** @param popSenderBound
-    *   whether a CommitToGeneration's proof of possession names its sender, as it must once [[features.BlockchainFeatures.FinalityImprovements]]
+    *   whether a CommitToGeneration's proof of possession names its sender, as it must once [[features.BlockchainFeatures.ProvenInference]]
     *   is activated
     */
   def parseRequestAndSign(

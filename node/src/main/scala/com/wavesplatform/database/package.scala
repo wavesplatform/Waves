@@ -469,7 +469,7 @@ package object database {
   }
 
   /** A block read back from the database. It was validated when appended, and the rules may have tightened since: a header accepted before
-    * [[com.wavesplatform.features.BlockchainFeatures.FinalityImprovements]]
+    * [[com.wavesplatform.features.BlockchainFeatures.ProvenInference]]
     * (duplicate or unsorted feature votes) fails Validators.validateBlock now, yet it must still load, roll back, be served to peers and be
     * exported.
     */

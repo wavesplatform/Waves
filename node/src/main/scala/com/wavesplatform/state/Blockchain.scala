@@ -219,8 +219,8 @@ object Blockchain {
     def isFeatureActivated(feature: BlockchainFeature, height: Int = blockchain.height): Boolean =
       blockchain.activatedFeatures.get(feature.id).exists(_ <= Height(height))
 
-    def isFinalityImprovementsActivated(height: Int = blockchain.height): Boolean =
-      isFeatureActivated(BlockchainFeatures.FinalityImprovements, height)
+    def isProvenInferenceActivated(height: Int = blockchain.height): Boolean =
+      isFeatureActivated(BlockchainFeatures.ProvenInference, height)
 
     def activatedFeaturesAt(height: Int): Set[Short] =
       blockchain.activatedFeatures.collect {
@@ -230,7 +230,7 @@ object Blockchain {
     def blocksForFeatureActivation(height: Int): Int = {
       val fs         = blockchain.settings.functionalitySettings
       val configured = fs.blocksForFeatureActivation(height)
-      if (isFinalityImprovementsActivated(height)) (fs.activationWindowSize(height) * 2L / 3).toInt.max(1).min(configured)
+      if (isProvenInferenceActivated(height)) (fs.activationWindowSize(height) * 2L / 3).toInt.max(1).min(configured)
       else configured
     }
 
@@ -302,7 +302,7 @@ object Blockchain {
 
     // Features 26 and 27 vote on the full amount issued per block.
     def blockRewardBoost(height: Height): Int =
-      if (isFinalityImprovementsActivated(height.toInt) || isFeatureActivated(BlockchainFeatures.AdjustedBlockRewardDistribution, height.toInt)) 1
+      if (isProvenInferenceActivated(height.toInt) || isFeatureActivated(BlockchainFeatures.AdjustedBlockRewardDistribution, height.toInt)) 1
       else
         blockchain
           .featureActivationHeight(BlockchainFeatures.BoostBlockReward)

@@ -45,7 +45,7 @@ final case class CommitToGenerationTransaction(
     )
 
   /** @param senderBound
-    *   whether [[com.wavesplatform.features.BlockchainFeatures.FinalityImprovements]] is activated, see [[CommitToGenerationTransaction.mkPopMessage]]
+    *   whether [[com.wavesplatform.features.BlockchainFeatures.ProvenInference]] is activated, see [[CommitToGenerationTransaction.mkPopMessage]]
     */
   def popMessage(senderBound: Boolean): Array[Byte] =
     CommitToGenerationTransaction.mkPopMessage(endorserPublicKey, generationPeriodStart, Option.when(senderBound)(sender))
@@ -64,7 +64,7 @@ object CommitToGenerationTransaction {
     blsKeyPair.sign(mkPopMessage(blsKeyPair.publicKey, generationPeriodStart, sender))
 
   /** @param sender
-    *   the transaction's sender since [[com.wavesplatform.features.BlockchainFeatures.FinalityImprovements]], None before activation.
+    *   the transaction's sender since [[com.wavesplatform.features.BlockchainFeatures.ProvenInference]], None before activation.
     *   A proof without a sender can be copied into another account's commitment, locking the key's owner out for the period.
     */
   def mkPopMessage(blsPublicKey: BlsPublicKey, generationPeriodStart: Height, sender: Option[PublicKey]): Array[Byte] =
