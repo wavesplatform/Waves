@@ -52,15 +52,13 @@ object ContractEvaluator {
       )
       LET(argName, Bindings.buildInvocation(invocation, StdLibVersion.VersionDic.default)) :: cf.u :: Nil
     }
-    foldDeclarations(contract.decs ++ callables, call)
+    foldDeclarations(IArray.from(contract.decs ++ callables), call)
   }
 
   def buildExprFromInvocation(c: DApp, i: Invocation, version: StdLibVersion): Either[ExecutionError, ExprWithInvArg] = {
     val functionName = i.funcCall.function.funcName
 
-    val contractFuncAndCallOpt = c.callableFuncs.find(_.u.name == functionName).map((_, i.funcCall))
-
-    contractFuncAndCallOpt match {
+    c.callableByName.get(functionName) match {
       case None =>
         val otherFuncs = c.decs.filter(_.isInstanceOf[FUNC]).map(_.asInstanceOf[FUNC].name)
         val message =
@@ -69,14 +67,13 @@ object ContractEvaluator {
           else s"@Callable function '$functionName' doesn't exist in the script"
         CommonError(message).asLeft[ExprWithInvArg]
 
-      case Some((f, fc)) =>
-        val takingArgsNumber = f.u.args.size
-        val passedArgsNumber = fc.args.size
-        if (takingArgsNumber == passedArgsNumber) {
+      case Some((f, takingArgsNumber)) =>
+        val fc = i.funcCall
+        if (fc.args.lengthCompare(takingArgsNumber) == 0) {
           val invocationArgLet = LET(f.annotation.invocationArgName, Bindings.buildInvocation(i, version))
           ExprWithInvArg(
             foldDeclarations(
-              c.decs,
+              c.declarationArray,
               BLOCK(
                 invocationArgLet,
                 BLOCK(f.u, fc)
@@ -85,14 +82,21 @@ object ContractEvaluator {
             Some(invocationArgLet)
           ).asRight[ExecutionError]
         } else {
-          CommonError(s"function '$functionName takes $takingArgsNumber args but $passedArgsNumber were(was) given")
+          CommonError(s"function '$functionName takes $takingArgsNumber args but ${fc.args.length} were(was) given")
             .asLeft[ExprWithInvArg]
         }
     }
   }
 
-  private def foldDeclarations(dec: List[DECLARATION], expr: EXPR) =
-    dec.foldRight(expr)((d, e) => BLOCK(d, e))
+  private def foldDeclarations(declarations: IArray[DECLARATION], expr: EXPR): EXPR = {
+    var body  = expr
+    var index = declarations.length - 1
+    while (index >= 0) {
+      body = BLOCK(declarations(index), body)
+      index -= 1
+    }
+    body
+  }
 
   def verify(
       decls: List[DECLARATION],
@@ -107,7 +111,7 @@ object ContractEvaluator {
         BLOCK(v.u, FUNCTION_CALL(FunctionHeader.User(v.u.name), List(entity)))
       )
 
-    evaluate(foldDeclarations(decls, verifierBlock), LogExtraInfo(invokedFuncName = Some(v.u.name), invArg = Some(invocationArgLet)))
+    evaluate(foldDeclarations(IArray.from(decls), verifierBlock), LogExtraInfo(invokedFuncName = Some(v.u.name), invArg = Some(invocationArgLet)))
   }
 
   def applyV2Coeval(

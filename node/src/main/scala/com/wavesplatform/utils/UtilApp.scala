@@ -307,7 +307,7 @@ object UtilApp {
             .action((h, c) => c.copy(height = Some(Height(h))))
         ),
       cmd("state-hash")
-        .text("Prints the debug state hash JSON (requires waves.db.store-state-hashes); the node must be stopped")
+        .text("Prints the debug state hash as JSON. Stop the node first.")
         .action((_, c) => c.copy(mode = Mode.StateHash, inputData = Input.Str("")))
         .children(
           arg[Int]("<height>")
@@ -318,7 +318,7 @@ object UtilApp {
         ),
       cmd("compact-tx-meta")
         .text(
-          s"Compacts the whole ${RDB.TxMetaCF} column family, whose auto compactions are disabled. The node must be stopped; needs free disk space about the current ${RDB.TxMetaCF} size"
+          s"Compacts ${RDB.TxMetaCF} after a standalone import. Stop the node first and allow free disk space roughly equal to the size of ${RDB.TxMetaCF}."
         )
         .action((_, c) => c.copy(mode = Mode.CompactTxMeta, inputData = Input.Str(""))),
       help("help").hidden(),

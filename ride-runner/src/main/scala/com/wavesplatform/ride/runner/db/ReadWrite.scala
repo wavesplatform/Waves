@@ -68,11 +68,11 @@ trait ReadWrite extends ReadOnly {
     val affectedEntryKeys = mutable.Set.empty[K]
     val entriesKey        = historyKey.kvPairAtHeight
 
-    iterateOverPrefix(entriesKey.prefixBytes ++ fromHeight.toByteArray, entriesKey.columnFamilyHandle) { e =>
+    iterateOverPrefix(entriesKey.prefixBytes ++ fromHeight.toByteArray, None) { e =>
       val rawKey        = e.getKey
       val keyWithHeight = entriesKey.parseKey(rawKey)
       val (_, key)      = keyWithHeight
-      delete(rawKey, entriesKey.columnFamilyHandle)
+      delete(rawKey, None)
 
       affectedEntryKeys.add(key)
     }

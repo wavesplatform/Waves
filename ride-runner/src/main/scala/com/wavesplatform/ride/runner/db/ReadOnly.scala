@@ -45,7 +45,7 @@ trait ReadOnly {
   }
 
   def iterateOverPrefix[ValueT](seekKey: Key[ValueT])(f: DBEntry => Unit): Unit =
-    iterateOverPrefixContinue(seekKey.keyBytes, seekKey.columnFamilyHandle) { p =>
+    iterateOverPrefixContinue(seekKey.keyBytes, None) { p =>
       f(p)
       true
     }
@@ -60,7 +60,7 @@ trait ReadOnly {
       kvPair: KvPair[KeyT, ValueT],
       seekKey: KeyT
   )(f: DbPair[KeyT, ValueT] => Boolean): Unit =
-    iterateOverPrefixContinue(kvPair.at(seekKey).keyBytes, kvPair.columnFamilyHandle) { p =>
+    iterateOverPrefixContinue(kvPair.at(seekKey).keyBytes, None) { p =>
       f(new DbPair(kvPair, p))
     }
 

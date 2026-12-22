@@ -37,7 +37,6 @@ class DebugApiRouteStateHashSpec
   override def settings: WavesSettings = DomainPresets.TransactionStateSnapshot
     .addFeatures(BlockchainFeatures.SmallerMinimalGeneratingBalance)
     .copy(
-      dbSettings = DomainPresets.TransactionStateSnapshot.dbSettings.copy(storeStateHashes = true),
       restAPISettings = restAPISettings
     )
     .setFeaturesHeight(BlockchainFeatures.DeterministicFinality -> deterministicFinalityActivationHeight)

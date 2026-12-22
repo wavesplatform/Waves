@@ -3,16 +3,14 @@ package com.wavesplatform.api.common.lease
 import com.google.common.collect.AbstractIterator
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.database
-import com.wavesplatform.database.{AddressId, DBResource, Keys, RDB}
-import com.wavesplatform.state.LeaseDetails
+import com.wavesplatform.database.{AddressId, ReadOnlyDB, Keys}
+import com.wavesplatform.state.{Height, LeaseDetails}
 
-private class LeaseByAddressIterator(resource: DBResource, apiHandle: RDB.ApiHandle, addressId: AddressId)
-    extends AbstractIterator[Seq[(ByteStr, LeaseDetails)]] {
-  private val seqNr = resource.get(Keys.addressLeaseSeqNr(addressId, apiHandle))
-  resource.withSafePrefixIterator(_.seekForPrev(Keys.addressLeaseSeq(addressId, seqNr, apiHandle).keyBytes))(())
+private class LeaseByAddressIterator(resource: ReadOnlyDB, addressId: AddressId) extends AbstractIterator[Seq[(ByteStr, LeaseDetails)]] {
+  resource.withPrefixIterator(_.seekForPrev(Keys.addressLeaseSeq(addressId, Height(Int.MaxValue)).keyBytes))(())
 
   final override def computeNext(): Seq[(ByteStr, LeaseDetails)] =
-    resource.withSafePrefixIterator { iterator =>
+    resource.withPrefixIterator { iterator =>
       if (iterator.isValid) {
         val details = for {
           id      <- database.readLeaseIdSeq(iterator.value())

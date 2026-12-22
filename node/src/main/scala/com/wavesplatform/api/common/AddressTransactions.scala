@@ -1,29 +1,30 @@
 package com.wavesplatform.api.common
 
+import com.google.common.primitives.Ints
 import com.google.common.collect.AbstractIterator
 import com.wavesplatform.account.Address
 import com.wavesplatform.api.common.AddressTransactions.TxByAddressIterator.BatchSize
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.database.protobuf.EthereumTransactionMeta
-import com.wavesplatform.database.{AddressId, DBExt, DBResource, Key, Keys, RDB, readTransactionHNSeqAndType}
+import com.wavesplatform.database.{AddressId, ReadOnlyDB, Key, Keys, RDB, readTransactionHNSeqAndType}
 import com.wavesplatform.state.{Height, InvokeScriptResult, StateSnapshot, TransactionId, TxMeta, TxNum}
 import com.wavesplatform.transaction.{Authorized, EthereumTransaction, GenesisTransaction, Transaction, TransactionType}
 import monix.eval.Task
 import monix.reactive.Observable
-import org.rocksdb.RocksDB
 
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
 object AddressTransactions {
   private def loadTransactions(
-      db: DBResource,
+      db: ReadOnlyDB,
       keys: ArrayBuffer[Key[Option[(TxMeta, Transaction)]]],
       nums: ArrayBuffer[TxNum],
       sizes: ArrayBuffer[Int],
       sender: Option[Address]
   ): Seq[(TxMeta, Transaction, TxNum)] =
-    db.multiGet(keys, sizes)
+    db.multiGetOpt(keys, sizes)
+      .view
       .zip(nums)
       .flatMap {
         case (Some((m, tx: Authorized)), txNum) if sender.forall(_ == tx.sender.toAddress)         => Some((m, tx, txNum))
@@ -33,33 +34,27 @@ object AddressTransactions {
       }
       .toSeq
 
-  private def loadInvokeScriptResult(
-      resource: DBResource,
-      txMetaHandle: RDB.TxMetaHandle,
-      apiHandle: RDB.ApiHandle,
-      txId: ByteStr
-  ): Option[InvokeScriptResult] =
-    for {
-      tm           <- resource.get(Keys.transactionMetaById(TransactionId(txId), txMetaHandle))
-      scriptResult <- resource.get(Keys.invokeScriptResult(Height(tm.height), TxNum(tm.num.toShort), apiHandle))
-    } yield scriptResult
-
-  def loadInvokeScriptResult(db: RocksDB, txMetaHandle: RDB.TxMetaHandle, apiHandle: RDB.ApiHandle, txId: ByteStr): Option[InvokeScriptResult] =
-    db.withResource(r => loadInvokeScriptResult(r, txMetaHandle, apiHandle, txId))
-
-  def loadInvokeScriptResult(db: RocksDB, apiHandle: RDB.ApiHandle, height: Height, txNum: TxNum): Option[InvokeScriptResult] =
-    db.get(Keys.invokeScriptResult(height, txNum, apiHandle))
-
-  def loadEthereumMetadata(db: RocksDB, txMetaHandle: RDB.TxMetaHandle, apiHandle: RDB.ApiHandle, txId: ByteStr): Option[EthereumTransactionMeta] =
-    db.withResource { resource =>
+  def loadInvokeScriptResult(rdb: RDB, txId: ByteStr): Option[InvokeScriptResult] =
+    rdb.readOnly { ro =>
       for {
-        tm <- resource.get(Keys.transactionMetaById(TransactionId(txId), txMetaHandle))
-        m  <- resource.get(Keys.ethereumTransactionMeta(Height(tm.height), TxNum(tm.num.toShort), apiHandle))
+        tm     <- ro.get(Keys.transactionMetaById(TransactionId(txId)))
+        result <- ro.get(Keys.invokeScriptResult(Height(tm.height), TxNum(tm.num.toShort)))
+      } yield result
+    }
+
+  def loadInvokeScriptResult(rdb: RDB, height: Height, txNum: TxNum): Option[InvokeScriptResult] =
+    rdb.get(Keys.invokeScriptResult(height, txNum))
+
+  def loadEthereumMetadata(rdb: RDB, txId: ByteStr): Option[EthereumTransactionMeta] =
+    rdb.readOnly { ro =>
+      for {
+        tm <- ro.get(Keys.transactionMetaById(TransactionId(txId)))
+        m  <- ro.get(Keys.ethereumTransactionMeta(Height(tm.height), TxNum(tm.num.toShort)))
       } yield m
     }
 
-  def loadEthereumMetadata(db: RocksDB, apiHandle: RDB.ApiHandle, height: Height, txNum: TxNum): Option[EthereumTransactionMeta] =
-    db.get(Keys.ethereumTransactionMeta(height, txNum, apiHandle))
+  def loadEthereumMetadata(rdb: RDB, height: Height, txNum: TxNum): Option[EthereumTransactionMeta] =
+    rdb.get(Keys.ethereumTransactionMeta(height, txNum))
 
   def allAddressTransactions(
       rdb: RDB,
@@ -76,7 +71,7 @@ object AddressTransactions {
       subject,
       sender,
       types,
-      fromId.filter(id => maybeSnapshot.exists(s => !s._2.transactions.contains(id)))
+      fromId.filterNot(id => maybeSnapshot.exists(_._2.transactions.contains(id)))
     )
 
     // TODO: temporary
@@ -92,20 +87,20 @@ object AddressTransactions {
       types: Set[Transaction.Type],
       fromId: Option[ByteStr]
   ): Observable[(TxMeta, Transaction, TxNum)] =
-    rdb.db.resourceObservable(rdb.apiHandle.handle).flatMap { dbResource =>
+    rdb.readOnlyObservable(RDB.CF.Api).flatMap { dbResource =>
       dbResource
         .get(Keys.addressId(subject))
         .fold(Observable.empty[(TxMeta, Transaction, TxNum)]) { addressId =>
           val (maxHeight, maxTxNum) =
             fromId
-              .flatMap(id => rdb.db.get(Keys.transactionMetaById(TransactionId(id), rdb.txMetaHandle)))
+              .flatMap(id => dbResource.get(Keys.transactionMetaById(TransactionId(id))))
               .fold[(Height, TxNum)](Height(Int.MaxValue) -> TxNum(Short.MaxValue)) { tm =>
                 Height(tm.height) -> TxNum(tm.num.toShort)
               }
 
           Observable
             .fromIterator(
-              Task(new TxByAddressIterator(dbResource, rdb.txHandle, rdb.apiHandle, addressId, maxHeight, maxTxNum, sender, types).asScala)
+              Task(new TxByAddressIterator(dbResource, addressId, maxHeight, maxTxNum, sender, types).asScala)
             )
             .concatMapIterable(identity)
         }
@@ -129,44 +124,29 @@ object AddressTransactions {
       .collect { case (m, tx: Authorized, idx) if sender.forall(_ == tx.sender.toAddress) => (m, tx, TxNum(idx.toShort)) }
 
   private class TxByAddressIterator(
-      db: DBResource,
-      txHandle: RDB.TxHandle,
-      apiHandle: RDB.ApiHandle,
+      db: ReadOnlyDB,
       addressId: AddressId,
       maxHeight: Height,
       maxTxNum: TxNum,
       sender: Option[Address],
       types: Set[Transaction.Type]
   ) extends AbstractIterator[Seq[(TxMeta, Transaction, TxNum)]] {
-    private val seqNr = db.get(Keys.addressTransactionSeqNr(addressId, apiHandle))
-    db.withSafePrefixIterator(_.seekForPrev(Keys.addressTransactionHN(addressId, seqNr, apiHandle).keyBytes))(())
+    db.withPrefixIterator(_.seekForPrev(Keys.addressTransactionHN(addressId, maxHeight).keyBytes))(())
 
-    final override def computeNext(): Seq[(TxMeta, Transaction, TxNum)] = db.withSafePrefixIterator { dbIterator =>
+    final override def computeNext(): Seq[(TxMeta, Transaction, TxNum)] = db.withPrefixIterator { dbIterator =>
       val keysBuffer  = new ArrayBuffer[Key[Option[(TxMeta, Transaction)]]]()
       val numsBuffer  = new ArrayBuffer[TxNum]()
       val sizesBuffer = new ArrayBuffer[Int]()
       while (dbIterator.isValid && keysBuffer.length < BatchSize) {
-        val (height, txs) = readTransactionHNSeqAndType(dbIterator.value())
+        val height = Height(Ints.fromByteArray(dbIterator.key().takeRight(Ints.BYTES)))
+        val txs    = readTransactionHNSeqAndType(dbIterator.value())
         dbIterator.prev()
-        if (height > maxHeight) {
-          ()
-        } else if (height == maxHeight) {
-          txs
-            .dropWhile { case (_, txNum, _) => txNum >= maxTxNum }
-            .foreach { case (tp, txNum, size) =>
-              if (types.isEmpty || types(TransactionType.fromId(tp))) {
-                keysBuffer.addOne(Keys.transactionAt(height, txNum, txHandle))
-                numsBuffer.addOne(txNum)
-                sizesBuffer.addOne(size)
-              }
-            }
-        } else {
-          txs.foreach { case (tp, txNum, size) =>
-            if (types.isEmpty || types(TransactionType.fromId(tp))) {
-              keysBuffer.addOne(Keys.transactionAt(height, txNum, txHandle))
-              numsBuffer.addOne(txNum)
-              sizesBuffer.addOne(size)
-            }
+        val page = if (height == maxHeight) txs.dropWhile(_._2 >= maxTxNum) else txs
+        page.foreach { case (tp, txNum, size) =>
+          if (types.isEmpty || types(TransactionType.fromId(tp))) {
+            keysBuffer.addOne(Keys.transactionAt(height, txNum))
+            numsBuffer.addOne(txNum)
+            sizesBuffer.addOne(size)
           }
         }
       }
