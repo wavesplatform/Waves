@@ -1,6 +1,6 @@
 package com.wavesplatform.state
 
-import com.google.common.primitives.{Bytes, Shorts}
+import com.google.common.primitives.Ints
 import com.typesafe.config.ConfigFactory
 import com.wavesplatform.database.{
   AddressId,
@@ -46,7 +46,7 @@ class RocksDBSeekForPrevBenchmark {
   @Benchmark
   def get(st: BaseSt, bh: Blackhole): Unit = {
     bh.consume {
-      readCurrentData(st.keyString)(st.rdb.db.get(st.currentDataKey)).prevHeight
+      readCurrentData(st.keyString)(st.rdb.db.get(st.rdb.dataCurrentHandle, st.currentDataKey)).height
     }
   }
 }
@@ -65,10 +65,10 @@ object RocksDBSeekForPrevBenchmark {
 
     val addressId: AddressId = AddressId(1L)
 
-    val keyString                          = "key"
-    val currentDataKey: Array[Byte]        = Keys.data(addressId, keyString).keyBytes
-    val dataNodeKey: Height => Array[Byte] = Keys.dataAt(addressId, "key")(_).keyBytes
-    val dataNodeKeyPrefix: Array[Byte] = Bytes.concat(Shorts.toByteArray(KeyTag.DataHistory.ordinal.toShort), addressId.toByteArray, keyString.getBytes)
+    val keyString                                = "key"
+    val currentDataKey: Array[Byte]              = Keys.data(addressId, keyString).keyBytes
+    val dataNodeKeyPrefix: Array[Byte]           = KeyTag.DataHistory.prefixBytes ++ addressId.toByteArray ++ keyString.getBytes
+    def dataNodeKey(height: Height): Array[Byte] = dataNodeKeyPrefix ++ Ints.toByteArray(height.toInt)
 
     private val dataEntry: StringDataEntry = StringDataEntry(keyString, "value")
 
@@ -76,7 +76,7 @@ object RocksDBSeekForPrevBenchmark {
 
     Using.Manager { use =>
       val wb = use(new WriteBatch())
-      wb.put(currentDataKey, writeCurrentData(CurrentData(dataEntry, Height(10000), Height(9999))))
+      wb.put(rdb.dataCurrentHandle, currentDataKey, writeCurrentData(CurrentData(dataEntry, Height(10000))))
       (1 to 1000).foreach { h =>
         wb.put(dataNodeKey(Height(h)), writeDataNode(DataNode(dataEntry, Height(h - 1))))
       }

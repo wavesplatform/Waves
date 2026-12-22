@@ -4,7 +4,7 @@ import com.google.common.primitives.Ints
 import com.wavesplatform.account.Address
 import com.wavesplatform.api.common.CommonGeneratorsApi.GeneratorEntry
 import com.wavesplatform.crypto.bls.BlsPublicKey
-import com.wavesplatform.database.{AddressId, DBExt, Keys, RDB}
+import com.wavesplatform.database.{AddressId, Keys, RDB}
 import com.wavesplatform.state.{Blockchain, ConflictGenerators, GeneratorIndex, Height, NG, StateSnapshot, TransactionId}
 import com.wavesplatform.transaction.CommitToGenerationTransaction
 import com.wavesplatform.utils.ScorexLogging
@@ -21,7 +21,7 @@ object CommonGeneratorsApi {
     private val approxGenerators = blockchain.settings.functionalitySettings.maxValidEndorsers // Rough buffer size
 
     override def generators(at: Height): Seq[GeneratorEntry] = blockchain.generationPeriodOf(at).fold(Nil) { period =>
-      val (addresses, blsPks, txIds, balances, conflict) = rdb.db.readOnly { ro =>
+      val (addresses, blsPks, txIds, balances, conflict) = rdb.readOnly { ro =>
         val committedKey       = Keys.committedGenerators(period, at)
         val committedKeyPrefix = committedKey.keyBytes.dropRight(Ints.BYTES) // Drop height
 
@@ -47,7 +47,7 @@ object CommonGeneratorsApi {
         val addresses = ArrayBuffer.from(ro.multiGet(addressIds.map(Keys.idToAddress), Address.AddressLength))
         val balances: Map[GeneratorIndex, Long] =
           if (at.toInt == blockchain.height) blockchain.currentGeneratorSet.fold(Map.empty)(_.map(x => x.index -> x.balance).toMap)
-          else ro.get(Keys.generatorBalances(at, rdb.apiHandle)).fold(Map.empty)(_.toMap)
+          else ro.get(Keys.generatorBalances(at)).fold(Map.empty)(_.toMap)
 
         val conflictKey       = Keys.conflictGenerators(period, at)
         val conflictKeyPrefix = conflictKey.keyBytes.dropRight(Ints.BYTES) // Drop height

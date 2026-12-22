@@ -24,8 +24,22 @@ sealed abstract class BaseFunction[C[_[_]]] {
 
   val costByLibVersionMap: SortedMap[StdLibVersion, Long]
 
-  // Asked for every function call a script makes; rangeTo(version).last built a new tree each time.
-  def costByLibVersion(version: StdLibVersion): Long =
+  // Asked for every function call a script makes, so the cost per version is kept by version id; -1 where the map has none.
+  private lazy val costsById: Array[Long] = {
+    val versions = DirectiveDictionary[StdLibVersion].all
+    val costs    = Array.fill(versions.map(_.id).max + 1)(-1L)
+    versions.foreach { v =>
+      costByLibVersionMap.get(v).orElse(costByLibVersionMap.maxBefore(v).map(_._2)).foreach(cost => costs(v.id) = cost)
+    }
+    costs
+  }
+
+  def costByLibVersion(version: StdLibVersion): Long = {
+    val costs = costsById
+    if (version.id < costs.length && costs(version.id) >= 0) costs(version.id) else costOf(version)
+  }
+
+  private def costOf(version: StdLibVersion): Long =
     costByLibVersionMap.get(version) match {
       case Some(cost) => cost
       case None =>
@@ -49,7 +63,12 @@ case class NativeFunction[C[_[_]]](
     signature: FunctionTypeSignature,
     ev: ContextfulNativeFunction[C],
     args: Seq[String]
-) extends BaseFunction[C]
+) extends BaseFunction[C] {
+  final override val header: FunctionHeader.Native = signature.header match {
+    case header: FunctionHeader.Native => header
+    case other                         => throw new IllegalArgumentException(s"Native function '$name' has a non-native header: $other")
+  }
+}
 
 object NativeFunction {
   def withEnvironment[C[_[_]]](name: String, cost: Long, internalName: Short, resultType: TYPE, args: (String, TYPE)*)(
@@ -104,6 +123,11 @@ case class UserFunction[C[_[_]]](
     ev: ContextfulUserFunction[C],
     args: Seq[String]
 ) extends BaseFunction[C] {
+  final override val header: FunctionHeader.User = signature.header match {
+    case header: FunctionHeader.User => header
+    case other                       => throw new IllegalArgumentException(s"User function '$name' has a non-user header: $other")
+  }
+
   // The evaluator needs the names as a List on every call.
   private[lang] val argList: List[String] = args.toList
 }

@@ -8,7 +8,7 @@ import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.common.utils.Base58
 import com.wavesplatform.common.utils.EitherExt2.*
 import com.wavesplatform.database
-import com.wavesplatform.database.{DBExt, Keys, RDB, RocksDBWriter}
+import com.wavesplatform.database.{Keys, RDB, RocksDBWriter}
 import com.wavesplatform.settings.{WavesSettings, loadConfig}
 import com.wavesplatform.state.RocksDBWriterBenchmark.*
 import com.wavesplatform.transaction.Transaction
@@ -95,7 +95,8 @@ object RocksDBWriterBenchmark {
         meta -> database.loadTransactions(height, rawDB)
       }
 
-    def loadBlockMetaAt(height: Height): Option[BlockMeta] = rawDB.db.get(Keys.blockMetaAt(height)).flatMap(BlockMeta.fromPb)
+    def loadBlockMetaAt(height: Height): Option[BlockMeta] =
+      rawDB.get(Keys.blockMetaAt(height)).flatMap(BlockMeta.fromPb)
 
     val cba = CommonBlocksApi(wavesSettings.synchronizationSettings.maxRollback, db, loadBlockMetaAt, loadBlockInfoAt)
 

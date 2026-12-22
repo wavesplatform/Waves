@@ -73,6 +73,26 @@ class ImporterSpec extends FreeSpec with WithDomain with MixedChain {
     importExported(ImportOptions(importHeight = 4)) shouldBe exported.blockIds.take(4)
   }
 
+  "does not open inputs when the target height has already been reached" in {
+    withTarget { target =>
+      importInto(target, ImportOptions(importHeight = 4))
+      val appender = Schedulers.singleThread("test-appender")
+      try {
+        for (height <- Seq(4, 3))
+          Importer.startImport(
+            fail("opened blocks"),
+            fail("opened snapshots"),
+            target.blockchain,
+            (_, _) => fail("appended a block"),
+            ImportOptions(importHeight = height),
+            fail("scanned block offsets"),
+            appender
+          )
+        blockIds(target) shouldBe exported.blockIds.take(4)
+      } finally appender.shutdown()
+    }
+  }
+
   "fails on a record that does not parse instead of ending the import as if the input had ended" in {
     val garbage = Array.fill[Byte](16)(-1)
     val blocks  = exported.blocks ++ Ints.toByteArray(garbage.length) ++ garbage

@@ -1,6 +1,7 @@
 package com.wavesplatform.state.rollback
 
 import com.wavesplatform.db.WithDomain
+import com.wavesplatform.api.common.AddressTransactions
 import com.wavesplatform.test.FlatSpec
 import com.wavesplatform.transaction.Asset.Waves
 import com.wavesplatform.transaction.{EthTxGenerator, TxHelpers}
@@ -32,7 +33,34 @@ class EthereumTransactionRollbackSpec extends FlatSpec with WithDomain with EthH
     }
   }
 
-  "Ethereum invoke" should "rollback" in withDomain(DomainPresets.RideV6) { d =>
+  "Persisted Ethereum invoke" should "keep its complexity and leave no state changes for a replacement transfer" in withDomain(DomainPresets.RideV6) {
+    d =>
+      d.helpers.creditWavesToDefaultSigner()
+      d.helpers.setScript(
+        TxHelpers.defaultSigner,
+        TxHelpers.scriptV5("""@Callable(i)
+                             |func foo() = [IntegerEntry("answer", 42)]
+                             |""".stripMargin)
+      )
+      val target = d.blockchain.height
+      val invoke = EthTxGenerator.generateEthInvoke(TxHelpers.defaultEthSigner, TxHelpers.defaultAddress, "foo", Nil, Nil)
+      d.appendBlock(invoke)
+      val liquid = d.blockchain.transactionMeta(invoke.id()).get
+      liquid.spentComplexity should be > 0L
+      d.appendBlock()
+      d.blockchain.transactionMeta(invoke.id()) shouldBe Some(liquid)
+      AddressTransactions.loadInvokeScriptResult(d.rdb, invoke.id()).isDefined shouldBe true
+
+      d.rollbackTo(target)
+      val transfer = EthTxGenerator.generateEthTransfer(TxHelpers.defaultEthSigner, TxHelpers.secondAddress, 1, Waves)
+      d.appendBlock(transfer)
+      d.appendBlock()
+      d.blockchain.transactionInfo(invoke.id()) shouldBe None
+      d.blockchain.transactionInfo(transfer.id()).isDefined shouldBe true
+      AddressTransactions.loadInvokeScriptResult(d.rdb, transfer.id()) shouldBe None
+  }
+
+  "Waves invoke" should "rollback" in withDomain(DomainPresets.RideV6) { d =>
     d.helpers.creditWavesToDefaultSigner()
     d.helpers.creditWavesFromDefaultSigner(TxHelpers.secondAddress)
 

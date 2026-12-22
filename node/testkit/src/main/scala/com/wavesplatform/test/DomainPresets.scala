@@ -11,6 +11,8 @@ object DomainPresets {
       ws.copy(blockchainSettings = ws.blockchainSettings.copy(functionalitySettings = functionalitySettings))
     }
 
+    def withoutTransactionStateSnapshots: WavesSettings = ws.copy(dbSettings = ws.dbSettings.copy(storeTransactionStateSnapshots = false))
+
     def withFeatures(fs: BlockchainFeature*): WavesSettings =
       configure(_.copy(preActivatedFeatures = fs.map(_.id -> 0).toMap))
 

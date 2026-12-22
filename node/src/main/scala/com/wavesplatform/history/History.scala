@@ -3,7 +3,7 @@ package com.wavesplatform.history
 import com.wavesplatform.block.{Block, MicroBlock}
 import com.wavesplatform.common.state.ByteStr
 import com.wavesplatform.database
-import com.wavesplatform.database.RDB
+import com.wavesplatform.database.{Keys, RDB}
 import com.wavesplatform.protobuf.PBSnapshots
 import com.wavesplatform.protobuf.snapshot.TransactionStateSnapshot
 import com.wavesplatform.state.{Blockchain, Height, StateSnapshot}
@@ -45,9 +45,14 @@ object History {
       override def loadBlockSnapshots(id: ByteStr): Option[Seq[TransactionStateSnapshot]] =
         liquidBlockSnapshot(id)
           .map(_.transactions.values.toSeq.map(txInfo => PBSnapshots.toProtobuf(txInfo.snapshot, txInfo.status)))
-          .orElse(blockchain.heightOf(id).map { h =>
-            database.loadTxStateSnapshots(Height(h), rdb)
-          })
+          .orElse {
+            for {
+              h <- blockchain.heightOf(id)
+              height = Height(h)
+              meta      <- rdb.get(Keys.blockMetaAt(height))
+              snapshots <- database.loadTxStateSnapshots(height, rdb, meta.transactionCount)
+            } yield snapshots
+          }
 
       override def loadMicroBlockSnapshots(id: ByteStr): Option[Seq[TransactionStateSnapshot]] =
         microBlockSnapshot(id)
