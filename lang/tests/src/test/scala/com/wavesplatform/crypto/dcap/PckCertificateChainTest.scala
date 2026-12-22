@@ -5,6 +5,7 @@ import com.wavesplatform.test.FreeSpec
 
 import java.nio.charset.StandardCharsets.US_ASCII
 import java.util.Base64
+import javax.security.auth.x500.X500Principal
 
 class PckCertificateChainTest extends FreeSpec {
   private val begin                    = "-----BEGIN CERTIFICATE-----\n"
@@ -23,6 +24,27 @@ class PckCertificateChainTest extends FreeSpec {
   "accepts the exact three Intel certificates in wire order" in {
     val chain = get(PckCertificateChain.parse(pem.getBytes(US_ASCII)))
     chain.map(cert => encode(cert.getEncoded)) shouldBe blocks
+  }
+
+  "rejects a BER true value and an explicitly encoded default false in the leaf extension critical flag" in {
+    val flag = der.indexOfSlice(Array[Byte](1, 1, -1))
+    flag should be >= 0
+    for (value <- Seq[Byte](1, 0))
+      withClue(s"critical = $value ") { reject(encode(der.updated(flag + 2, value)) + issuer + root) }
+  }
+
+  "requires byte-identical names at both links and on the self-issued root" in {
+    val chain = get(PckCertificateChain.parse(pem.getBytes(US_ASCII)))
+    for ((cert, i) <- chain.zipWithIndex) {
+      val name    = cert.getIssuerX500Principal
+      val encoded = name.getEncoded
+      val changed = encoded.updated(encoded.indexOfSlice("Intel".getBytes(US_ASCII)), 'i'.toByte)
+      new X500Principal(changed) shouldBe name
+
+      val bytes = cert.getEncoded
+      val block = encode(bytes.patch(bytes.indexOfSlice(encoded), changed, encoded.length))
+      withClue(s"certificate $i ") { reject(blocks.updated(i, block).mkString) }
+    }
   }
 
   "rejects missing, extra, repeated and reordered certificates" in {
