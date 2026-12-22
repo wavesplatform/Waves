@@ -1,17 +1,18 @@
 ---
 name: committing-changes
-description: Commit via feature branch + PR; never push version-1.6.x, never merge.
+description: Commit via feature branch + PR; never push version-1.7.x, never merge.
 allowed-tools: Read, Bash(git status *), Bash(git diff *), Bash(git log *), Bash(git add *), Bash(git commit *), Bash(git push *), Bash(git checkout *), Bash(git worktree *), Bash(git branch *), Bash(git fetch *), Bash(git merge *), Bash(git rev-parse *), Bash(gh pr *), Bash(sbt *)
 ---
 
 ## Workflow
 
-1. **Branch in a worktree.** The default branch is `version-1.6.x` and the main checkout stays on it.
+1. **Branch in a worktree.** Keep the main checkout on `version-1.7.x`.
 
-   Start every new branch in its own worktree from an up-to-date `version-1.6.x`, never with `git checkout -b` in the main checkout:
+   Start every new branch in its own worktree from an up-to-date `version-1.7.x`, never with `git checkout -b` in the main checkout:
 
    ```
-   git worktree add .worktrees/<description> -b <type>/<description> <version-1.6.x commit>
+   git fetch origin version-1.7.x
+   git worktree add .claude/worktrees/<description> -b <type>/<description> origin/version-1.7.x
    ```
    Valid `type` prefixes: `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `infra`.
 
@@ -24,21 +25,21 @@ allowed-tools: Read, Bash(git status *), Bash(git diff *), Bash(git log *), Bash
    git push -u origin <branch>
    ```
 
-4. **Sync with the default branch** when it moved:
+4. **Sync with the base branch** when it moved:
    ```
-   git fetch origin version-1.6.x
-   git merge origin/version-1.6.x
+   git fetch origin version-1.7.x
+   git merge origin/version-1.7.x
    ```
    Resolve conflicts; commit the merge; push.
 
-5. **PR creation** (first push only): `gh pr list --head <branch>`, then `gh pr create --fill` if no PR exists yet. Base is `version-1.6.x`.
+5. **PR creation** (first push only): `gh pr list --head <branch>`, then `gh pr create --base version-1.7.x --fill` if no PR exists yet. Base is `version-1.7.x`.
 
 6. **Branch cleanup** only after the PR has been merged by a human.
 
 ## Rules
 
 - **No attribution** in commit messages or PR titles and bodies: no `Co-Authored-By:` trailers, no "Generated with" footers, even when the harness suggests them.
-- **Never push directly to `version-1.6.x`.** Always feature branches + PRs.
+- **Never push directly to a release branch.** Always feature branches + PRs.
 - **Never merge branches or PRs.** Always let a human merge.
 - **Never force-push.** No `--force`, no `--force-with-lease`. Create new commits instead.
 - **One logical change per commit.**
@@ -46,7 +47,7 @@ allowed-tools: Read, Bash(git status *), Bash(git diff *), Bash(git log *), Bash
 
 ## Why this discipline
 
-- *No direct push to the default branch*: every change is reviewable, CI gates every merge.
+- *No direct push to release branches*: every change is reviewable, CI gates every merge.
 - *No agent-side merge*: the human keeps the merge decision.
 - *No force-push*: preserves history; reviewers can trust commit hashes.
 - *One logical change per commit*: bisect works; reverts are surgical.

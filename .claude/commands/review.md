@@ -5,7 +5,7 @@ allowed-tools: Bash(git diff *), Bash(git log *), Bash(git rev-parse *), Bash(gh
 
 Scope: $ARGUMENTS
 
-If `$ARGUMENTS` is empty, default the scope to `git diff origin/version-1.6.x...HEAD`. If it looks like a PR number, resolve it via `gh pr diff <N>`. Otherwise pass it through verbatim as the diff range.
+If `$ARGUMENTS` is empty, default the scope to `git diff origin/version-1.7.x...HEAD`. If it looks like a PR number, resolve it via `gh pr diff <N>`. Otherwise pass it through verbatim as the diff range.
 
 Launch the four review agents **in parallel**, a single message with four Agent tool calls, passing each only the scope (diff range or PR number), nothing from the current conversation:
 

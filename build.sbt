@@ -124,6 +124,7 @@ lazy val `node-tests` = project
       val root = (ThisBuild / baseDirectory).value
       Seq(
         "-Xmx4g",
+        "-Djava.security.manager=allow", // HasSecurityManager intercepts System.exit in shutdown tests on JDK 21.
         "-XX:+HeapDumpOnOutOfMemoryError",
         s"-XX:HeapDumpPath=$root",
         "-XX:+ExitOnOutOfMemoryError",
@@ -218,7 +219,9 @@ inScope(Global)(
     organizationHomepage := Some(uri("https://wavesplatform.com")),
     licenses             := Seq(("MIT", uri("https://github.com/wavesplatform/Waves/blob/master/LICENSE"))),
     publish / skip       := true,
+    javacOptions ++= Seq("--release", "21"),
     scalacOptions ++= Seq(
+      "-release:21",
       "-feature",
       "-deprecation",
       "-unchecked",

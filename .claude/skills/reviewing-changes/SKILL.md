@@ -15,8 +15,8 @@ Before any pass, internalise `scala-conventions` and `engineering-philosophy`. T
 ### 2. See the change
 
 ```
-git diff origin/version-1.6.x...HEAD
-git log origin/version-1.6.x..HEAD --oneline
+git diff origin/version-1.7.x...HEAD
+git log origin/version-1.7.x..HEAD --oneline
 ```
 
 For a GitHub PR: `gh pr view <N>`, `gh pr diff <N>`.

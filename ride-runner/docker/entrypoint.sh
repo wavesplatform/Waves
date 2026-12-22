@@ -5,7 +5,7 @@ shopt -s nullglob
 #   -XX:+HeapDumpOnOutOfMemoryError
 #   -XX:HeapDumpPath=${RDATA}/heap-dumps
 # Why are these options required? See ride-runner/build.sbt
-JAVA_OPTS="-javaagent:${RIDE_INSTALL_PATH}/kanela-agent/kanela-agent-1.0.18.jar
+JAVA_OPTS="-javaagent:${RIDE_INSTALL_PATH}/kanela-agent/kanela-agent-2.0.0.jar
   --add-opens=java.base/java.lang=ALL-UNNAMED
   --add-opens=java.base/java.math=ALL-UNNAMED
   --add-opens=java.base/java.util=ALL-UNNAMED
@@ -31,7 +31,7 @@ JAVA_OPTS="-javaagent:${RIDE_INSTALL_PATH}/kanela-agent/kanela-agent-1.0.18.jar
 
 if [[ -n "${ASYNCPROF_ENABLE}" && "${ASYNCPROF_ENABLE}" == "true" ]]; then
   echo "async-profiler enabled"
-  JAVA_OPTS="-agentpath:/usr/local/async-profiler/build/libasyncProfiler.so=$ASYNCPROF_OPTS $JAVA_OPTS"
+  JAVA_OPTS="-agentpath:/usr/local/async-profiler/lib/libasyncProfiler.so=$ASYNCPROF_OPTS $JAVA_OPTS"
 fi
 
 echo "Ride runner is starting..."

@@ -1,4 +1,5 @@
 [tools]
-java = "temurin-17"
-sbt = "2.1.2"
-pnpm = "11.5.2"
+java = "temurin-21"
+sbt = "2.1.4"
+node = "24"
+pnpm = "12.30.1"
