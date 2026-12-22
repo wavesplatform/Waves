@@ -118,16 +118,10 @@ class BlockchainUpdaterImpl(
   private def featuresApprovedWithBlock(block: Block): Set[Short] = {
     val height = rocksdb.height + 1
 
-    val featuresCheckPeriod        = functionalitySettings.activationWindowSize(height)
-    val blocksForFeatureActivation = functionalitySettings.blocksForFeatureActivation(height)
+    val featuresCheckPeriod = functionalitySettings.activationWindowSize(height)
 
     if (height % featuresCheckPeriod == 0) {
-      val approvedFeatures = rocksdb
-        .featureVotes(Height(height))
-        .map { case (feature, votes) => feature -> (if (block.header.featureVotes.contains(feature)) votes + 1 else votes) }
-        .filter { case (_, votes) => votes >= blocksForFeatureActivation }
-        .keySet
-        .filterNot(settings.functionalitySettings.preActivatedFeatures.contains)
+      val approvedFeatures = rocksdb.featuresApprovedWithBlock(Height(height), block.header.featureVotes).keySet
 
       if (approvedFeatures.nonEmpty) log.info(s"${displayFeatures(approvedFeatures)} APPROVED at height $height")
 

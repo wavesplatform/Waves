@@ -227,6 +227,13 @@ object Blockchain {
         case (featureId, activationHeight) if Height(height) >= activationHeight => featureId
       }.toSet
 
+    def blocksForFeatureActivation(height: Int): Int = {
+      val fs         = blockchain.settings.functionalitySettings
+      val configured = fs.blocksForFeatureActivation(height)
+      if (isFinalityImprovementsActivated(height)) (fs.activationWindowSize(height) * 2L / 3).toInt.max(1).min(configured)
+      else configured
+    }
+
     def featuresToVote(supported: Seq[Short]): Seq[Short] = {
       val preActivated = blockchain.settings.functionalitySettings.preActivatedFeatures.keySet
       val excluded     = blockchain.approvedFeatures.keySet ++ preActivated ++ activatedFeaturesAt(blockchain.height)

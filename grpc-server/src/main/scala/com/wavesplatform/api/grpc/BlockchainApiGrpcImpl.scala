@@ -18,7 +18,7 @@ class BlockchainApiGrpcImpl(blockchain: Blockchain, featuresSettings: FeaturesSe
     ActivationStatusResponse(
       request.height,
       functionalitySettings.activationWindowSize(request.height),
-      functionalitySettings.blocksForFeatureActivation(request.height),
+      blockchain.blocksForFeatureActivation(request.height),
       functionalitySettings.activationWindow(request.height).last,
       (blockchain.featureVotes(Height(request.height)).keySet ++
         blockchain.approvedFeatures.keySet ++
