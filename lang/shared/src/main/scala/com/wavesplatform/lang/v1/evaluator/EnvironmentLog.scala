@@ -71,6 +71,10 @@ final class RecordingEnvironment(underlying: Environment[Id], log: EnvironmentLo
     record("accountScript", addressOrAlias)(underlying.accountScript(addressOrAlias))
   override def calculateDelay(generator: ByteStr, balance: Long): Long =
     record("calculateDelay", generator, balance)(underlying.calculateDelay(generator, balance))
+  override def generationPeriod(height: Int): Option[(start: Int, end: Int)] =
+    record("generationPeriod", height)(underlying.generationPeriod(height))
+  override def isCommittedGenerator(generator: ByteStr, height: Int): Boolean =
+    record("isCommittedGenerator", generator, height)(underlying.isCommittedGenerator(generator, height))
   override def callScript(
       dApp: Address,
       func: String,
@@ -146,6 +150,10 @@ final class ReplayingEnvironment(underlying: Environment[Id], log: EnvironmentLo
     replay("accountScript", addressOrAlias)
   override def calculateDelay(generator: ByteStr, balance: Long): Long =
     replay("calculateDelay", generator, balance)
+  override def generationPeriod(height: Int): Option[(start: Int, end: Int)] =
+    replay("generationPeriod", height)
+  override def isCommittedGenerator(generator: ByteStr, height: Int): Boolean =
+    replay("isCommittedGenerator", generator, height)
   override def callScript(
       dApp: Address,
       func: String,
