@@ -77,6 +77,14 @@ object BlockRewardCalculator {
     Fraction(1, 6)
   )
 
+  /** Feature 27 keeps the miner guarantee and XTN cap and doubles the DAO cap. */
+  val Feature27Distribution: RewardDistribution = AdjustedDistribution.copy(
+    fullReward = 30 * Constants.UnitsInWave,
+    maxDaoAddressReward = 20 * Constants.UnitsInWave,
+    daoAddressRemainderPart = Fraction(10, 11),
+    xtnBuybackAddressRemainderPart = Fraction(1, 11)
+  )
+
   def getBlockRewardShares(
       height: Height,
       fullBlockReward: Long,
@@ -84,19 +92,22 @@ object BlockRewardCalculator {
       xtnBuybackAddress: Option[Address],
       blockchain: Blockchain
   ): BlockRewardShares = {
-    val blockRewardDistributionHeight = blockchain.featureActivationHeight(BlockchainFeatures.BlockRewardDistribution).getOrElse(Height(Int.MaxValue))
-    val cappedRewardHeight            = blockchain.featureActivationHeight(BlockchainFeatures.CappedReward).getOrElse(Height(Int.MaxValue))
-    val ceaseXtnBuybackHeight         = blockchain.featureActivationHeight(BlockchainFeatures.CeaseXtnBuyback).getOrElse(Height(Int.MaxValue))
-    val adjustedRewardDistributionHeight =
-      blockchain.featureActivationHeight(BlockchainFeatures.AdjustedBlockRewardDistribution).getOrElse(Height(Int.MaxValue))
+    val feature27Height = blockchain.featureActivationHeight(BlockchainFeatures.FinalityImprovements).getOrElse(Height(Int.MaxValue))
+    val blockRewardDistributionHeight =
+      blockchain.featureActivationHeight(BlockchainFeatures.BlockRewardDistribution).fold(feature27Height)(_.min(feature27Height))
+    val cappedRewardHeight    = blockchain.featureActivationHeight(BlockchainFeatures.CappedReward).getOrElse(Height(Int.MaxValue))
+    val ceaseXtnBuybackHeight = blockchain.featureActivationHeight(BlockchainFeatures.CeaseXtnBuyback).getOrElse(Height(Int.MaxValue))
 
     if (height >= blockRewardDistributionHeight) {
       val modifiedXtnBuybackAddress = xtnBuybackAddress.filter { _ =>
         height < ceaseXtnBuybackHeight ||
         height < blockRewardDistributionHeight + blockchain.settings.functionalitySettings.xtnBuybackRewardPeriod
       }
-      if (height >= cappedRewardHeight) {
-        val distribution = if (height >= adjustedRewardDistributionHeight) AdjustedDistribution else DefaultDistribution
+      if (height >= feature27Height || height >= cappedRewardHeight) {
+        val distribution =
+          if (height >= feature27Height) Feature27Distribution
+          else if (blockchain.isFeatureActivated(BlockchainFeatures.AdjustedBlockRewardDistribution, height.toInt)) AdjustedDistribution
+          else DefaultDistribution
 
         if (fullBlockReward < distribution.guaranteedMinerReward) {
           BlockRewardShares(fullBlockReward, 0, 0)

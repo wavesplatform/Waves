@@ -67,8 +67,6 @@ class BlockchainUpdaterImpl(
 
   private val internalLastBlockInfo = ReplaySubject.createLimited[LastBlockInfo](1)
 
-  private def lastBlockReward: Option[Long] = this.blockReward(this.height)
-
   private def publishLastBlockInfo(): Unit =
     for (id <- this.lastBlockId; ts <- ngState.map(_.base.header.timestamp).orElse(rocksdb.lastBlockTimestamp)) {
       val blockchainReady = ts + maxBlockReadinessAge > time.correctedTime()
@@ -159,8 +157,9 @@ class BlockchainUpdaterImpl(
   }
 
   def computeNextReward: Option[Long] = {
-    val settings   = this.settings.rewardsSettings
-    val nextHeight = Height(this.height + 1)
+    lazy val lastBlockReward = this.blockReward(this.height)
+    val settings             = this.settings.rewardsSettings
+    val nextHeight           = Height(this.height + 1)
 
     if (height == 0 && rocksdb.featureActivationHeight(BlockchainFeatures.ConsensusImprovements).exists(_ <= Height(1)))
       None
@@ -169,7 +168,6 @@ class BlockchainUpdaterImpl(
         .featureActivationHeight(BlockchainFeatures.BlockReward)
         .filter(_ <= nextHeight)
         .flatMap { activatedAt =>
-          val mayBeReward     = lastBlockReward
           val mayBeTimeToVote = nextHeight - activatedAt
           val modifiedTerm = if (rocksdb.isFeatureActivated(BlockchainFeatures.CappedReward, this.height)) {
             settings.termAfterCappedRewardFeature
@@ -177,7 +175,7 @@ class BlockchainUpdaterImpl(
             settings.term
           }
 
-          mayBeReward match {
+          lastBlockReward match {
             case Some(reward) if mayBeTimeToVote > 0 && mayBeTimeToVote % modifiedTerm == 0 =>
               Some((blockRewardVotes(this.height).filter(_ >= 0), reward))
             case None if mayBeTimeToVote >= 0 =>
@@ -199,10 +197,14 @@ class BlockchainUpdaterImpl(
         }
         .orElse(lastBlockReward)
         .map { reward =>
-          // AdjustedBlockRewardDistribution resets the block reward to its own initial value at the activation height, the voting continues from there
-          if (this.featureActivationHeight(BlockchainFeatures.AdjustedBlockRewardDistribution).contains(nextHeight))
-            BlockRewardCalculator.AdjustedFullReward
-          else reward
+          // Reset once, including the first rewarded block when feature 27 is pre-activated. Voting continues from there.
+          this.featureActivationHeight(BlockchainFeatures.FinalityImprovements) match {
+            case Some(h) if h <= nextHeight =>
+              if (h == nextHeight || lastBlockReward.isEmpty) BlockRewardCalculator.Feature27Distribution.fullReward else reward
+            case _ if this.featureActivationHeight(BlockchainFeatures.AdjustedBlockRewardDistribution).contains(nextHeight) =>
+              BlockRewardCalculator.AdjustedFullReward
+            case _ => reward
+          }
         }
   }
 

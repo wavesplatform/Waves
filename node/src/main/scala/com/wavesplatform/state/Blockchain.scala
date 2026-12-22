@@ -293,9 +293,9 @@ object Blockchain {
       )
         .exists(isFeatureActivated(_))
 
-    // AdjustedBlockRewardDistribution supersedes BoostBlockReward: the block reward it votes on is already the full amount issued per block
+    // Features 26 and 27 vote on the full amount issued per block.
     def blockRewardBoost(height: Height): Int =
-      if (isFeatureActivated(BlockchainFeatures.AdjustedBlockRewardDistribution, height.toInt)) 1
+      if (isFinalityImprovementsActivated(height.toInt) || isFeatureActivated(BlockchainFeatures.AdjustedBlockRewardDistribution, height.toInt)) 1
       else
         blockchain
           .featureActivationHeight(BlockchainFeatures.BoostBlockReward)
