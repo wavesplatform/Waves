@@ -164,7 +164,7 @@ object Dependencies {
       "com.esaulpaugh"     % "headlong" % "13.3.1",
       "com.github.jbellis" % "jamm"     % "0.4.0", // Weighing caches
       web3jModule("abi"),
-      "com.wavesplatform"         % "blst-java"                    % "0.3.15-1",
+      "com.wavesplatform"         % "blst-java"                    % "0.3.17",
       amazonCorretto("linux-x86_64") % Optional,
       amazonCorretto("linux-aarch_64") % Optional
     ) ++ console ++ logDeps ++ protobuf.value
