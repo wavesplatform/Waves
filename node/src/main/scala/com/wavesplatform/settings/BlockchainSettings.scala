@@ -179,8 +179,7 @@ object FunctionalitySettings {
     unitsRegistryAddress = Some("3N9fwNGJcUcAbhh7YPr6mrpuGJD4tApZFsT"),
     maxValidEndorsers = 64,
     generationPeriodLength = 3000,
-    sponsoredInvokeFeeFixHeight = 0,
-    liquidGeneratingBalanceFixHeight = 0
+    hearthRegistryAddress = Some("3N65eznrQtQZ4TvDoZdkDciT3GC1wpW1rBb")
   )
 
   val STAGENET: FunctionalitySettings = apply(
@@ -197,9 +196,7 @@ object FunctionalitySettings {
     xtnBuybackRewardPeriod = 1000,
     paymentsCheckHeight = 2195900,
     maxValidEndorsers = 32,
-    generationPeriodLength = 1000,
-    sponsoredInvokeFeeFixHeight = Int.MaxValue,
-    liquidGeneratingBalanceFixHeight = Int.MaxValue
+    hearthRegistryAddress = Some("3MWSH3yxv6ctdL1hDPrbzFi5mg2Drhwp7hv")
   )
 }
 

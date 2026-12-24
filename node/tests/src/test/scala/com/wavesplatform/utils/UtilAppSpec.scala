@@ -1,5 +1,6 @@
 package com.wavesplatform.utils
 
+import com.wavesplatform.account.KeyPair
 import com.wavesplatform.common.utils.Base58
 import com.wavesplatform.db.WithDomain
 import com.wavesplatform.state.Height
@@ -10,11 +11,24 @@ import org.bouncycastle.util.encoders.Hex
 import play.api.libs.json.{JsObject, Json}
 
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
 
 class UtilAppSpec extends FreeSpec with WithDomain {
   private val withStateHashes = DomainPresets.RideV6
 
   private def json(result: Either[String, Array[Byte]]): JsObject = Json.parse(result.value).as[JsObject]
+
+  "create-keys derives the address for the configured network" in {
+    val config = Files.createTempFile("create-keys", ".conf")
+    try {
+      Files.writeString(config, "waves.blockchain.type = stagenet")
+      val cmd  = UtilApp.Command(configFile = Some(config.toString))
+      val seed = "3KMf"
+      val keys = json(UtilApp.Actions.doCreateKeyPair(cmd, seed.getBytes(StandardCharsets.UTF_8)))
+
+      (keys \ "address").as[String] shouldBe KeyPair.fromSeed(seed).value.toAddress('S'.toByte).toString
+    } finally Files.deleteIfExists(config)
+  }
 
   "ML-DSA signing" - {
     Seq(
