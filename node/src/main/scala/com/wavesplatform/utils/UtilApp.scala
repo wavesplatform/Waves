@@ -1,6 +1,7 @@
 package com.wavesplatform.utils
 
 import com.google.common.io.ByteStreams
+import com.typesafe.config.{ConfigFactory, ConfigParseOptions}
 import com.wavesplatform.account.{KeyPair, PKKeyPair, PrivateKey, PublicKey}
 import com.wavesplatform.api.http.DebugApiRoute
 import com.wavesplatform.common.state.ByteStr
@@ -12,7 +13,7 @@ import com.wavesplatform.database.{RDB, RocksDBWriter}
 import com.wavesplatform.features.EstimatorProvider.*
 import com.wavesplatform.lang.ValidationError
 import com.wavesplatform.lang.script.{Script, ScriptReader}
-import com.wavesplatform.settings.{WalletSettings, WavesSettings}
+import com.wavesplatform.settings.{BlockchainSettings, WalletSettings, WavesSettings, loadConfig}
 import com.wavesplatform.state.Height
 import com.wavesplatform.transaction.TransactionFactory
 import com.wavesplatform.transaction.smart.script.ScriptCompiler
@@ -398,6 +399,9 @@ object UtilApp {
 
     def doCreateKeyPair(c: Command, data: Array[Byte]): ActionResult = {
       import com.wavesplatform.utils.byteStrFormat
+      val config  = c.configFile.map(path => ConfigFactory.parseFile(new File(path), ConfigParseOptions.defaults().setAllowMissing(false)))
+      val chainId = BlockchainSettings.fromRootConfig(loadConfig(config)).addressSchemeCharacter.toByte
+
       (c.keyPairOptions.seedType match {
         case "account" =>
           KeyPair.fromSeed(new String(data))
@@ -412,7 +416,7 @@ object UtilApp {
             Json.obj(
               "publicKey"  -> kp.publicKey,
               "privateKey" -> kp.privateKey,
-              "address"    -> kp.publicKey.toAddress,
+              "address"    -> kp.toAddress(chainId),
               "walletSeed" -> ByteStr(data),
               "nonce"      -> c.keyPairOptions.nonce
             )
