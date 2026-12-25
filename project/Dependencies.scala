@@ -62,7 +62,7 @@ object Dependencies {
   val machinist       = "org.typelevel"      %% "machinist"         % "0.6.8"
   val logback         = "ch.qos.logback"      % "logback-classic"   % "1.6.10"
   val asyncHttpClient = "org.asynchttpclient" % "async-http-client" % "3.0.15"
-  val curve25519      = "com.wavesplatform"   % "curve25519-java"   % "0.7.0-SNAPSHOT"
+  val curve25519      = "com.wavesplatform"   % "curve25519-java"   % "0.7.0"
   val nettyHandler    = nettyModule("handler")
 
   val jacksonDatabind = jacksonModule("core", "databind")

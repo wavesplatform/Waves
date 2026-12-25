@@ -6,7 +6,7 @@ import ch.obermuhlner.math.big.BigDecimalMath
 import com.google.common.io.BaseEncoding
 import com.wavesplatform.common.merkle.Merkle
 import com.wavesplatform.common.utils.{Base58, Base64}
-import com.wavesplatform.crypto.{Blake2b256, Curve25519, Keccak256, P256Curve, Sha256}
+import com.wavesplatform.crypto.{Blake2b256, Curve25519, Keccak256, P256Curve, Provider, Sha256}
 import com.wavesplatform.lang.v1.BaseGlobal
 import com.wavesplatform.lang.v1.BaseGlobal.TdxQuoteFields
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.Rounding
@@ -15,12 +15,12 @@ import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.MlDsa
 import com.wavesplatform.lang.v1.evaluator.ctx.impl.crypto.RSA.DigestAlgorithm
 import com.wavesplatform.zwaves.bls12.Groth16 as Bls12Groth16
 import com.wavesplatform.zwaves.bn256.Groth16 as Bn256Groth16
-import org.bouncycastle.crypto.params.{MLDSAParameters, MLDSAPublicKeyParameters}
-import org.bouncycastle.crypto.signers.MLDSASigner
+import org.conscrypt.{MlDsaAlgorithm, OpenSslMlDsaPublicKey}
 import org.web3j.crypto.Sign
 import org.web3j.crypto.Sign.SignatureData
 
 import java.math.{BigInteger, MathContext, BigDecimal as BD}
+import java.security.Signature
 import java.security.spec.InvalidKeySpecException
 import scala.annotation.tailrec
 import scala.util.Try
@@ -66,14 +66,14 @@ object Global extends BaseGlobal {
 
   override def mlDsaVerify(algorithm: MlDsa, message: Array[Byte], signature: Array[Byte], publicKey: Array[Byte]): Boolean = {
     val parameters = algorithm match {
-      case MlDsa.MlDsa44 => MLDSAParameters.ml_dsa_44
-      case MlDsa.MlDsa65 => MLDSAParameters.ml_dsa_65
-      case MlDsa.MlDsa87 => MLDSAParameters.ml_dsa_87
+      case MlDsa.MlDsa44 => MlDsaAlgorithm.ML_DSA_44
+      case MlDsa.MlDsa65 => MlDsaAlgorithm.ML_DSA_65
+      case MlDsa.MlDsa87 => MlDsaAlgorithm.ML_DSA_87
     }
-    val verifier = new MLDSASigner
-    verifier.init(false, new MLDSAPublicKeyParameters(parameters, publicKey))
-    verifier.update(message, 0, message.length)
-    verifier.verifySignature(signature)
+    val verifier = Signature.getInstance(parameters.toString, Provider.name)
+    verifier.initVerify(new OpenSslMlDsaPublicKey(publicKey, parameters))
+    verifier.update(message)
+    verifier.verify(signature)
   }
 
   def curve25519verify(message: Array[Byte], sig: Array[Byte], pub: Array[Byte]): Boolean =
