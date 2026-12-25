@@ -1,0 +1,35 @@
+name: Check release PR
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  detect-release:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'labeled' || github.event.label.name == 'release')
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ contains(github.event.pull_request.labels.*.name, 'release') || steps.filter.outputs.version == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            version:
+              - 'version.sbt'
+
+  validate-maven-central:
+    needs: detect-release
+    if: needs.detect-release.outputs.release == 'true'
+    uses: ./.github/workflows/validate-maven-central.yml
+    secrets:
+      OSSRH_GPG_KEY: ${{ secrets.OSSRH_GPG_KEY }}
+      OSSRH_GPG_PASSPHRASE: ${{ secrets.OSSRH_GPG_PASSPHRASE }}
+      OSSRH_USERNAME: ${{ secrets.OSSRH_USERNAME }}
+      OSSRH_PASSWORD: ${{ secrets.OSSRH_PASSWORD }}
