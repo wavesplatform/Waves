@@ -1,0 +1,64 @@
+name: Validate Maven Central deployment
+
+on:
+  workflow_call:
+    secrets:
+      OSSRH_GPG_KEY:
+        required: true
+      OSSRH_GPG_PASSPHRASE:
+        required: true
+      OSSRH_USERNAME:
+        required: true
+      OSSRH_PASSWORD:
+        required: true
+    inputs:
+      version:
+        description: Expected version when preparing a release draft
+        type: string
+
+jobs:
+  validate-maven-central:
+    name: Validate signed JARs on Maven Central
+    environment: prod
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check release version
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          sbt_version=$(cut -d'"' -f2 version.sbt)
+          if [[ -z "$sbt_version" || "$sbt_version" == *$'\n'* ]]; then
+            echo "::error::Expected a single release version in version.sbt"
+            exit 1
+          fi
+          if [[ -n "$RELEASE_VERSION" && "$RELEASE_VERSION" != "$sbt_version" ]]; then
+            echo "::error::Release version $RELEASE_VERSION does not match SBT version $sbt_version"
+            exit 1
+          fi
+          echo "RELEASE_VERSION=$sbt_version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'sbt'
+          cache-read-only: true
+          gpg-private-key: ${{ secrets.OSSRH_GPG_KEY }}
+      - uses: sbt/setup-sbt@9491e4c02f17d1c7117b88ca1d882a6eb61c1895 # v1.6.1
+      - name: Stage signed release bundle
+        env:
+          PGP_PASSPHRASE: ${{ secrets.OSSRH_GPG_PASSPHRASE }}
+        # On an untagged branch sbt-git selects the snapshot repository even with project.version set.
+        run: >-
+          sbt --server -Dproject.version="$RELEASE_VERSION" --batch
+          'set ThisBuild / isSnapshot := false;publishSigned;sonaBundle'
+      - name: Validate and drop deployment
+        env:
+          SONATYPE_USERNAME: ${{ secrets.OSSRH_USERNAME }}
+          SONATYPE_PASSWORD: ${{ secrets.OSSRH_PASSWORD }}
+        run: ./.github/workflows/validate-maven-central.sh

@@ -35,6 +35,7 @@ class MlDsaTest extends EvaluatorSpec {
       evalVerRange(validCall, V9, V9).isLeft shouldBe true
       evalVerRange(validCall, V10, V10) shouldBe Right(TRUE)
       evalVerRange(call(msg.reverse, signature, publicKey), V10, V10) shouldBe Right(FALSE)
+      evalVerRange(call(msg, signature.updated(0, (signature.head ^ 1).toByte), publicKey), V10, V10) shouldBe Right(FALSE)
       evalVerRange(call(msg, signature.dropRight(1), publicKey), V10, V10) shouldBe Right(FALSE)
       evalVerRange(call(msg, signature, publicKey.dropRight(1)), V10, V10) shouldBe Right(FALSE)
     }

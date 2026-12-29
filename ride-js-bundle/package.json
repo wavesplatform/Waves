@@ -1,6 +1,6 @@
 {
   "name": "@waves/ride-js",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Js compiler for Ride - Waves smart contract language.",
   "packageManager": "pnpm@12.30.1",
   "main": "dist/index.js",
@@ -50,8 +50,7 @@
     "webpack-cli": "^7.3.3"
   },
   "dependencies": {
-    "@noble/post-quantum": "0.7.1",
-    "@waves/ts-lib-crypto": "^1.5.3",
+    "@waves/ts-lib-crypto": "1.6.1",
     "axios": "^1.22.0",
     "buffer": "^6.0.3"
   }

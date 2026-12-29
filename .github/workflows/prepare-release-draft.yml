@@ -13,7 +13,20 @@ on:
         required: true
 
 jobs:
+  validate-maven-central:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/validate-maven-central.yml
+    secrets:
+      OSSRH_GPG_KEY: ${{ secrets.OSSRH_GPG_KEY }}
+      OSSRH_GPG_PASSPHRASE: ${{ secrets.OSSRH_GPG_PASSPHRASE }}
+      OSSRH_USERNAME: ${{ secrets.OSSRH_USERNAME }}
+      OSSRH_PASSWORD: ${{ secrets.OSSRH_PASSWORD }}
+    with:
+      version: ${{ inputs.version }}
+
   prepare-release-draft:
+    needs: validate-maven-central
     runs-on: ubuntu-latest
     permissions:
       contents: write
