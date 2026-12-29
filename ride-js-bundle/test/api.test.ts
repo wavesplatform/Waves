@@ -2,7 +2,7 @@
 // compiler-focused builtInFunctions suite does not exercise directly. Guards the
 // shapes that consumers depend on for API compatibility.
 import { describe, test, expect } from "vitest";
-import { ml_dsa44, ml_dsa65, ml_dsa87 } from "@noble/post-quantum/ml-dsa.js";
+import { generateKeyPairSync, sign } from "node:crypto";
 import type { ICompilationResult, IFlattenedCompilationResult } from "@waves/ride-js";
 import { ride } from "./helpers/compiler";
 import { allStdLibVersions, dApp } from "./helpers/jsTestBase";
@@ -68,17 +68,14 @@ describe("ride-js public API", () => {
     }
   });
 
-  test.each([
-    [44, ml_dsa44],
-    [65, ml_dsa65],
-    [87, ml_dsa87]
-  ] as const)("repl verifies raw ML-DSA-%i signatures", async (level, algorithm) => {
+  test.each([44, 65, 87] as const)("repl verifies raw ML-DSA-%i signatures", async (level) => {
     const message = Uint8Array.of(1, 2, 3);
-    const { publicKey, secretKey } = algorithm.keygen(new Uint8Array(32));
-    const signature = algorithm.sign(message, secretKey);
+    const { publicKey, privateKey } = generateKeyPairSync(`ml-dsa-${level}`);
+    const signature = sign(null, message, privateKey);
+    const rawPublicKey = publicKey.export({ format: "raw-public" });
     const bytes = (value: Uint8Array) => `base64'${Buffer.from(value).toString("base64")}'`;
     const verify = (msg: Uint8Array, sig: Uint8Array) =>
-      ride.repl().evaluate(`mlDsa${level}Verify(${bytes(msg)}, ${bytes(sig)}, ${bytes(publicKey)})`);
+      ride.repl().evaluate(`mlDsa${level}Verify(${bytes(msg)}, ${bytes(sig)}, ${bytes(rawPublicKey)})`);
 
     expect(await verify(message, signature)).toEqual({ result: "res1: Boolean = true" });
     expect(await verify(Uint8Array.of(3, 2, 1), signature)).toEqual({ result: "res1: Boolean = false" });

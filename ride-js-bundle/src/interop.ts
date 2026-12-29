@@ -3,8 +3,7 @@
 // before the ScalaJS artifact is required.
 const crypto: any = require("@waves/ts-lib-crypto");
 const axios: any = require("axios");
-const { ml_dsa44, ml_dsa65, ml_dsa87 } = require("@noble/post-quantum/ml-dsa.js");
-const mlDsaByLevel = { 44: ml_dsa44, 65: ml_dsa65, 87: ml_dsa87 };
+const mlDsaByLevel = { 44: crypto.mlDsa44Verify, 65: crypto.mlDsa65Verify, 87: crypto.mlDsa87Verify };
 
 const g = global as any;
 
@@ -33,7 +32,7 @@ g.curve25519verify = function (msg: ArrayBuffer, sig: ArrayBuffer, key: ArrayBuf
   return crypto.verifySignature(new Uint8Array(key), new Uint8Array(msg), new Uint8Array(sig));
 };
 g.mlDsaVerify = function (level: number, msg: ArrayBuffer, sig: ArrayBuffer, key: ArrayBuffer) {
-  return mlDsaByLevel[level].verify(new Uint8Array(sig), new Uint8Array(msg), new Uint8Array(key));
+  return mlDsaByLevel[level](new Uint8Array(msg), new Uint8Array(sig), new Uint8Array(key));
 };
 g.merkleVerify = function (rootHash: ArrayBuffer, merkleProof: ArrayBuffer, leafData: ArrayBuffer) {
   return crypto.merkleVerify(new Uint8Array(rootHash), new Uint8Array(merkleProof), new Uint8Array(leafData));
