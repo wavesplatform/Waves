@@ -1,0 +1,22 @@
+name: Check release PR by version
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - version.sbt
+
+permissions:
+  contents: read
+
+jobs:
+  validate-maven-central:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !contains(github.event.pull_request.labels.*.name, 'release')
+    uses: ./.github/workflows/validate-maven-central.yml
+    secrets:
+      OSSRH_GPG_KEY: ${{ secrets.OSSRH_GPG_KEY }}
+      OSSRH_GPG_PASSPHRASE: ${{ secrets.OSSRH_GPG_PASSPHRASE }}
+      OSSRH_USERNAME: ${{ secrets.OSSRH_USERNAME }}
+      OSSRH_PASSWORD: ${{ secrets.OSSRH_PASSWORD }}
