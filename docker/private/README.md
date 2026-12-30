@@ -64,3 +64,5 @@ The policy file has `os`, `compose` and `kms` arrays of 32-byte hex values. Use 
 The registry is account 1 of the node wallet, `3MGqWUDyZuENhGUK7MqcavBbgtTgfMeDzUW`, which `hearth-registry-address` names so its work ledger boosts generating balances. Its verifier accepts only self-invokes and `SetScript`, so the toolkit signs with the node wallet through the API key.
 
 `startBoost` and `settle` need committed generators, and once anyone commits, only committed generators mine, so keep `hearth commit --watch` running or the chain stops at the first period nobody committed to. A period is 1000 blocks; on a fresh volume, `-e JAVA_OPTS=-Dwaves.blockchain.custom.functionality.generation-period-length=100` shortens it.
+
+For public networks, see [Deploy Hearth on stagenet and testnet](../../docs/notes/hearth-deployment.md).
