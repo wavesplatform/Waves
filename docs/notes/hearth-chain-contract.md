@@ -6,6 +6,8 @@ purpose: Implementation notes for Hearth collateral, StartBoost, escrow, staking
 
 The prototype lives in [collateral.ride](../../node/tests/src/test/resources/hearth/collateral.ride). See the [Hearth TODO](../hearth-chain-contract-todo.md) for remaining tests and deployment decisions.
 
+See [Deploy Hearth on stagenet and testnet](hearth-deployment.md) for signing, Intel certificates, collateral and quote acquisition.
+
 ## Setup and trust anchor
 
 `setup(rootCert, os, compose, kms, initialSupply, recipient)` runs once and requires the dApp account. It stores the DER root under `pki:root` (the Intel SGX Root CA for real TDX quotes and a synthetic root for private devnet), installs the initial StartBoost policy and issues Cred. The dApp account can atomically replace all three lists through `updateBoostPolicy(os, compose, kms)`, including on a registry initialized with the earlier setup. The global `root` makes collateral callables and `startBoost` fail before setup. Setup validates the root as a parseable P-256 certificate. The Cred asset ID depends on the exact setup invoke and is part of the signed settlement vector.

@@ -76,9 +76,9 @@ wait_for_node() {
 
 # Broadcasts a signed transaction and waits until it is in a block.
 broadcast() {
-  local id info
+  local id info attempts=${2:-60}
   id=$(api_post /transactions/broadcast "$1" | jq -r .id)
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 "$attempts"); do
     if info=$(curl -sf "$NODE/transactions/info/$id"); then
       [ "$(jq -r '.applicationStatus // "succeeded"' <<< "$info")" = succeeded ] || die "transaction $id failed: $info"
       echo "$id"
@@ -86,15 +86,15 @@ broadcast() {
     fi
     sleep 1
   done
-  die "transaction $id was not mined within a minute"
+  die "transaction $id was not confirmed after $attempts checks"
 }
 
 # Signs the transaction with the wallet key of its sender, then broadcasts it.
 submit() { broadcast "$(api_post /transactions/sign "$1")"; }
 
-b64() { base64 -w0 "$1"; }
-sha256_b64() { openssl dgst -sha256 -binary "$1" | base64 -w0; }
-hex_b64() { printf '%s' "$1" | sed 's/../\\x&/g' | xargs -0 printf | base64 -w0; }
+b64() { openssl base64 -A -in "$1"; }
+sha256_b64() { openssl dgst -sha256 -binary "$1" | openssl base64 -A; }
+hex_b64() { printf '%s' "$1" | sed 's/../\\x&/g' | xargs -0 printf | openssl base64 -A; }
 # The node prints binary values as base64 with a prefix; invoke and data requests take plain base64.
 plain_b64() { sed 's/^base64://'; }
 
@@ -131,13 +131,14 @@ data_value() { api_get "/addresses/data/$DAPP?key=$1" | jq -r '.[0].value // emp
 
 policy_args() {
   local file=$1 entries hex values
+  jq -es 'length == 1' "$file" >/dev/null || return 1
   for entries in os compose kms; do
     values=$(jq -r --arg key "$entries" '
       .[$key] | if type == "array" and length <= 32 and all(.[]; type == "string" and test("^[0-9a-fA-F]{64}$"))
                then .[] else error("Invalid policy list " + $key) end' "$file") || return
     while IFS= read -r hex; do
       [ -z "$hex" ] || bin_arg "$(hex_b64 "$hex")"
-    done <<< "$values" | jq -sc '{type: "list", value: .}'
+    done <<< "$values" | jq -sc '{type: "list", value: .}' || return 1
   done
 }
 
@@ -222,7 +223,7 @@ pck_role() {
 }
 
 # SHA-256 of the raw 64-byte X||Y key, the registry's PCK issuer ID.
-pck_issuer_id() { openssl x509 -inform DER -in "$1" -pubkey -noout | openssl pkey -pubin -outform DER | tail -c 64 | openssl dgst -sha256 -binary | base64 -w0; }
+pck_issuer_id() { openssl x509 -inform DER -in "$1" -pubkey -noout | openssl pkey -pubin -outform DER | tail -c 64 | openssl dgst -sha256 -binary | openssl base64 -A; }
 
 # Registers a CRL: register_crl FUNCTION FILE ARG... (ARG are the callable's arguments before source, dataKey, part)
 register_crl() {
@@ -265,7 +266,7 @@ cmd_collateral() {
     invoke "$RICH" registerSignedCollateral 500000 "$(int_arg $kind)" "$(str_arg "$RICH")" "$(str_arg "hearth:$name")" \
       "$(bin_arg "$signer_id")" "$(bin_arg "$(b64 "$dir/$name.sig")")" > /dev/null
   done
-  log "Collateral registered"
+  log "Collateral registration sequence complete"
 }
 
 # Prints the start of the next generation period, from a commitment the node signs but nobody broadcasts.
@@ -371,6 +372,9 @@ cmd_up() {
   cmd_collateral
   cmd_commit
 }
+
+# deploy.sh reuses the argument builders and collateral registration with a local signer.
+[[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 
 [ $# -gt 0 ] || {
   usage
